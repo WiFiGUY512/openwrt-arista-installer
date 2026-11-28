@@ -1,6 +1,6 @@
 # Status
 
-Generated 2026-11-27 23:50 UTC from the releases, the field updater, the OpenWrt pull
+Generated 2026-11-28 18:26 UTC from the releases, the field updater, the OpenWrt pull
 requests and the port's bug ledger. Every build here is OpenWrt main
 (Linux 6.18) with this port's patches (139 of them in build 239).
 
@@ -8,23 +8,24 @@ requests and the port's bug ledger. Every build here is OpenWrt main
 
 | | Progress | |
 |---|---|---|
-| Models with published images | `██████████` 100% | 8 of 8: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 |
-| Models with a stable (non-test) build | `█████░░░░░` 50% | 4 of 8; the W-118, C-200, C-130 and O-105 have testing builds only |
-| Models the field updater can install with no console (code-ready) | `██████████` 100% | 8 of 8: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 |
-| Field installs proven on real units | `██████████` 100% | 8 of 8: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 |
-| Device support submitted to OpenWrt | `████████░░` 75% | 6 of 8 pull requests; the C-130 is another author's device |
-| Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 8; the pull requests are waiting for review |
-| Known issues resolved | `███████░░░` 70% | 161 of 229 in the port's bug ledger ([below](#known-issues)) |
+| Models with published images | `██████████` 100% | 9 of 9: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
+| Models with a stable (non-test) build | `████░░░░░░` 44% | 4 of 9; the W-118, C-200, C-130, O-105 and C-460 have testing builds only |
+| Models the field updater can install with no console (code-ready) | `██████████` 100% | 9 of 9: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
+| Field installs proven on real units | `██████████` 100% | 9 of 9: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
+| Device support submitted to OpenWrt | `███████░░░` 67% | 6 of 9 pull requests; the C-130 is another author's device |
+| Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 9; the pull requests are waiting for review |
+| Known issues resolved | `███████░░░` 70% | 162 of 232 in the port's bug ledger ([below](#known-issues)) |
 
 ## Published builds
 
-The build number is the middle of the tag: `v2026.10.17.1-239-g4663d56` is build **239**, the
-239th port commit after release v2026.10.17.1, from port commit `4663d56`.
+The build number is the middle of the tag: `v2026.10.17.1-247-gbf42a94` is build **247**, the
+247th port commit after release v2026.10.17.1, from port commit `bf42a94`.
 From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 /etc/openwrt_release` ends in `(arista <tag>)`, as does LuCI's firmware version.
 
 | Build | Released (UTC) | Channel | Models | What it brought |
 |---|---|---|---|---|
+| **[247](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-247-gbf42a94)** | 2026-11-28 | testing | C-460 | A new model, the Arista C-460 (IPQ9574 Wi-Fi 7: three QCN9224 radios on Qualcomm's newest public firmware, a QCN9074 scan radio, 10G Ethernet on all four cores), C-460 images only; installs over the network from Arista's firmware with a kexec RAM installer. |
 | **[239](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-239-g4663d56)** | 2026-11-27 | testing | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 | All eight models in one build for the first time; lower latency under load on the 802.11ax radios (airtime queue limits, queue memory by channel width); the C-200 and W-318 IPQ6018 radios on Qualcomm's newer public firmware (02409) without its shutdown crash; the W-318's 6 GHz radio on Qualcomm's public firmware; a 6 GHz AP keeps its power; broadcasts after a channel switch; logread no longer hangs; replaces -159, -219 and -226. |
 | [226](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-226-g9d492d0) | 2026-11-23 | testing, replaced by 239 | O-105 | Arista O-105: Bluetooth starts (its first-start copy of Arista's chip settings ran out of memory on -225), both LAN LEDs light by link again (a first-boot LED name migration broke them); replaces -225. |
 | [225](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-225-gcb1f325) | 2026-11-23 | testing, replaced by 239 | O-105 | A new model, the Arista O-105 (IPQ4019; Tomasz Maciej Nowak's O-105E work as the base), O-105 images only: both radios on Qualcomm's firmware, Bluetooth with Arista's chip settings from the AP's own Arista system, the LEDs as Arista's. |
@@ -65,18 +66,19 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 | C-200 | qualcommax/ipq60xx | none yet | 239 | install proven; revert code-ready | [#26410](https://github.com/openwrt/openwrt/pull/26410) (open) |
 | C-130 | ipq806x/generic | none yet | 239 | install proven; revert code-ready | Tomasz Maciej Nowak's device, not yet in OpenWrt |
 | O-105 | ipq40xx/generic | none yet | 239 | install and revert, proven | none yet |
+| C-460 | qualcommbe/ipq95xx | none yet | 247 | install and revert, proven | none yet |
 
 ## The field updater: `arista-field.py`
 
-[`install/arista-field.py`](install/README.md), last changed 2026-11-25 (commit
-`d645329`), needs no console cable: it checks the AP, saves its whole flash,
+[`install/arista-field.py`](install/README.md), last changed 2026-11-28 (commit
+`3b1d4a9`), needs no console cable: it checks the AP, saves its whole flash,
 then installs OpenWrt or puts Arista's firmware back.
 
 - **Stable channel** (default): the newest non-test release that carries the
   AP's model. Today that is build 42; a model with no stable build yet gets
-  its newest testing build instead (the W-118, C-200, C-130 and O-105).
+  its newest testing build instead (the W-118, C-200, C-130, O-105 and C-460).
 - **Testing channel** (`--channel testing`): pre-releases too. Today that is
-  build 239.
+  build 239 (build 247 for the C-460).
 - It boots the FIT configuration it finds in the image rather than a fixed
   name, so a model whose configuration changed between OpenWrt trees (the
   C-360: `config@1` on 25.12, `config@hk09` on main) boots either.
@@ -91,6 +93,7 @@ then installs OpenWrt or puts Arista's firmware back.
 | C-200 | ✅ | ✅ | ✅ | ✅ | install over the network from Arista's firmware, twice (2026-11-15); the unit went to Arista's firmware by hand |
 | C-130 | ✅ | ✅ | ✅ | ✅ | install over the network from Arista's firmware, unattended (2026-11-16); the tool's way home not yet run on a unit |
 | O-105 | ✅ | ✅ | ✅ | ✅ | installed from Arista 8.8.2 with the tool (build 226) and switched back to Arista with it, on a unit, 2026-11-23 |
+| C-460 | ✅ | ✅ | ✅ | ✅ | install over the network from Arista's firmware (RAM installer by kexec), twice, and back to Arista's firmware with the tool (2026-11-13) |
 
 ## Upstream
 
@@ -106,10 +109,10 @@ anything Arista worked around instead of fixing.
 | | Count |
 |---|---:|
 | Fixed in published images | 117 |
-| Closed: a hardware or firmware limit, by design, or not this port's to fix | 44 |
-| Open: seen on OpenWrt, or being worked on | 57 |
-| Open: suspected only, from Arista's own workarounds and public release notes, not yet seen on OpenWrt | 11 |
-| **Total** | **229** |
+| Closed: a hardware or firmware limit, by design, or not this port's to fix | 45 |
+| Open: seen on OpenWrt, or being worked on | 58 |
+| Open: suspected only, from Arista's own workarounds and public release notes, not yet seen on OpenWrt | 12 |
+| **Total** | **232** |
 
 Limits worth knowing before you install:
 
