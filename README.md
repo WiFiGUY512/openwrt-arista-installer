@@ -36,7 +36,7 @@ what you will see, what it needs, and what to do if it stops.
 |---|---|
 | C-130, C-200, C-230, C-260, C-360 | yes |
 | O-105, W-118, W-318 | yes |
-| C-460 | yes, from its first published build |
+| C-460 | yes (its first build is a testing build) |
 
 ## Update
 
