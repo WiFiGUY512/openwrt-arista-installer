@@ -1,6 +1,6 @@
 # Status
 
-Generated 2026-11-29 16:07 UTC from the releases, the field updater, the OpenWrt pull
+Generated 2026-11-29 23:11 UTC from the releases, the field updater, the OpenWrt pull
 requests and the port's bug ledger. Every build here is OpenWrt main
 (Linux 6.18) with this port's patches (139 of them in build 239).
 
@@ -14,7 +14,7 @@ requests and the port's bug ledger. Every build here is OpenWrt main
 | Field installs proven on real units | `██████████` 100% | 9 of 9: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
 | Device support submitted to OpenWrt | `███████░░░` 67% | 6 of 9 pull requests; the C-130 is another author's device |
 | Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 9; the pull requests are waiting for review |
-| Known issues resolved | `███████░░░` 70% | 164 of 233 in the port's bug ledger ([below](#known-issues)) |
+| Known issues resolved | `████████░░` 75% | 175 of 233 in the port's bug ledger ([below](#known-issues)) |
 
 ## Published builds
 
@@ -110,9 +110,9 @@ anything Arista worked around instead of fixing.
 
 | | Count |
 |---|---:|
-| Fixed in published images | 118 |
+| Fixed in published images | 129 |
 | Closed: a hardware or firmware limit, by design, or not this port's to fix | 46 |
-| Open: seen on OpenWrt, or being worked on | 58 |
+| Open: seen on OpenWrt, or being worked on | 47 |
 | Open: suspected only, from Arista's own workarounds and public release notes, not yet seen on OpenWrt | 11 |
 | **Total** | **233** |
 
