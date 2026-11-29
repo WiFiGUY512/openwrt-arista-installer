@@ -235,15 +235,17 @@ OWRT = lambda n: {"kind": "openwrt", "model": "c260", "name": "C-260", "mac": "3
 WRITERS = {"boot_installer", "do_install", "do_restore", "do_update", "download_firmware", "connect"}
 
 # 1. no options at all: found on the network, picked, installed
-s = Script(STOCK_C260, ["1", "1", "y"], found=[dict(STOCK_C260, ip="192.168.1.191"),
+s = Script(STOCK_C260, ["1", "1", "", "y"], found=[dict(STOCK_C260, ip="192.168.1.191"),
                                              dict(OWRT(159), ip="192.168.1.61")]).run()
 want = ["discover", "release_files", "check_ports", "connect", "verify_stock", "download_firmware",
         "boot_installer", "wait_installer", "do_install", "wait_openwrt"]
 check("no options: find, pick, one menu, one question, then straight through to a running OpenWrt",
-      not s.died and s.calls == want and len(s.asked) == 3, (s.calls, s.asked, s.out[-400:]))
+      not s.died and s.calls == want and len(s.asked) == 4, (s.calls, s.asked, s.out[-400:]))
 check("  the question names the build and says the firmware is saved first",
       "Ready to install OpenWrt, build 42 (2026-" in s.out and "saved to this PC first" in s.out, s.out)
-check("  it mentions the newer test build once", s.out.count("--channel testing") == 1)
+check("  the build question replaces the newer-test-build hint (stable is the default)",
+      "Which build of OpenWrt for this C-260?" in s.out and "--channel testing" not in s.out
+      and any(q.startswith("Build [stable]") for q in s.asked), s.asked)
 check("  it ends with where the AP is and what to do next",
       "Done.  OpenWrt is running on this C-260, at 192.168.1.54." in s.out and "http://192.168.1.54" in s.out)
 lines = [l for l in s.out.splitlines() if l.strip()]
@@ -254,10 +256,25 @@ check("  six numbered steps", [l[:3] for l in lines if l[1:3] == "/6"] == ["%d/6
       [l for l in lines if "/6" in l])
 
 # 2. saying no changes nothing
-s = Script(STOCK_C260, ["1", "n"], argv=["--host", "192.168.1.191"]).run()
+s = Script(STOCK_C260, ["1", "", "n"], argv=["--host", "192.168.1.191"]).run()
 check("answering no: nothing is fetched, nothing reaches the AP",
       not s.died and not (set(s.calls) & (WRITERS | {"release_files"})) and "Nothing was changed." in s.out,
       s.calls)
+
+# 2b. the build question: latest, a number, and what the flags skip
+s = Script(STOCK_C260, ["1", "latest", "y"], argv=["--host", "192.168.1.191"]).run()
+check("answering 'latest' to the build question installs the newest test build",
+      not s.died and "Ready to install OpenWrt, build 157 (testing" in s.out and "do_install" in s.calls, s.out[-400:])
+s = Script(STOCK_C260, ["1", "112", "y"], argv=["--host", "192.168.1.191"]).run()
+check("answering with a build number installs that build",
+      not s.died and "Ready to install OpenWrt, build 112 (testing" in s.out, s.out[-400:])
+s = Script(STOCK_C260, ["1", "q"], argv=["--host", "192.168.1.191"]).run()
+check("q at the build question: nothing is fetched or written",
+      not s.died and not (set(s.calls) & (WRITERS | {"release_files"})) and "Nothing was changed." in s.out, s.calls)
+for flags in (["--tag", T % "112-gabcdef0"], ["--channel", "testing"], ["--channel", "stable"]):
+    s = Script(STOCK_C260, ["1", "y"], argv=["--host", "192.168.1.191"] + flags).run()
+    check("%s: the build is named, so it is not asked" % " ".join(flags),
+          not s.died and not any(q.startswith("Build [") for q in s.asked), s.asked)
 
 # 3. the menu's 'nothing'
 s = Script(STOCK_C260, ["3"], argv=["--host", "192.168.1.191"]).run()
@@ -303,7 +320,7 @@ del af.MODELS["c200"]["field_install"]
 
 # 6. C-460: the helper files are fetched before the AP is touched, and no TFTP port is asked for
 ports = []
-s = Script(STOCK_C460, ["1", "y"], argv=["--host", "192.168.1.50"],
+s = Script(STOCK_C460, ["1", "", "y"], argv=["--host", "192.168.1.50"],
            releases=[rel(200, True, ("c460",))])
 s.extra = {"check_ports": lambda tftp, sink: ports.append((tftp, sink))}
 s.run()
@@ -311,6 +328,8 @@ check("C-460: helper files before the connect; TFTP not needed (kexec), the firm
       not s.died and s.calls.index("ensure_kexec") < s.calls.index("connect") and ports == [(False, True)],
       (s.calls, ports, s.out[-300:]))
 check("  a model with only test builds says so in the question", "build 200 (testing, " in s.out, s.out)
+check("  and it is asked which build, though there is only one",
+      any(q.startswith("Build [") for q in s.asked) and "also the latest" not in s.out.replace("accepted", ""), s.asked)
 
 # 7. no published build for the model
 s = Script(STOCK_C460, [], argv=["--host", "192.168.1.50"]).run()
@@ -318,9 +337,10 @@ check("a model no release carries: stops before the menu, nothing touched",
       s.died and "no published build has the C-460" in s.out and not (set(s.calls) & WRITERS), s.out[-300:])
 
 # 8. an AP already on OpenWrt, behind the newest test build: update offered and run
-s = Script(OWRT(112), ["1", "y"], argv=["--host", "192.168.1.61"]).run()
+s = Script(OWRT(112), ["1", "", "y"], argv=["--host", "192.168.1.61"]).run()
 check("OpenWrt on build 112 (a test build): offered build 157, not the older accepted 42",
-      not s.died and "Update OpenWrt to build 157 (testing" in s.out and "build 42" not in s.out
+      not s.died and "Update OpenWrt to build 157 (testing" in s.out and "update OpenWrt on this C-260 to build 157" in s.out
+      and "to build 42" not in s.out and any(q.startswith("Build [latest]") for q in s.asked)
       and s.calls == ["probe_host", "fetch_release", "do_update", "wait_gone"], (s.calls, s.out[-500:]))
 check("  it ends by naming what the AP runs now", "now runs OpenWrt build 157" in s.out, s.out[-300:])
 

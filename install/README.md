@@ -165,7 +165,15 @@ python arista-field.py --verbose ...                 # every detail on screen
 `python arista-field.py --help` lists the rest (a pinned release with `--tag`,
 `--offline` for a site with no internet, `--no-wait`, and so on).
 
-**Which build it takes.** The newest release that is not marked as a
+**Which build it asks for.** Run in a terminal, before the final "Go ahead?"
+it asks which build to install: `stable` (the newest accepted build for that
+AP), `latest` (the newest of any, test builds included) or a build number such
+as `208`. Only builds that carry that AP's model are offered; Enter takes the
+default described next. It is not asked when the build is named with `--tag` or
+`--channel`, or with `--yes`. Every model gets the same question, even one that
+has a single build so far (then stable, latest and its number name the same build).
+
+**Which build it takes by default.** The newest release that is not marked as a
 pre-release (a build that has finished its soak), for that AP's model. Where a
 model has no such release yet, the newest test build, and the question says
 "testing". `--channel testing` always takes the newest build;

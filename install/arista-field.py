@@ -5113,6 +5113,99 @@ def resolve_release(a, model):
             "newer": newer["tag_name"] if newer else None}
 
 
+def _rel_summary(r):
+    return {"tag": r["tag_name"], "testing": bool(r.get("prerelease")),
+            "published": (r.get("published_at") or "")[:10], "newer": None}
+
+
+def choose_build(model, rel):
+    """Ask which build to take: 'stable', 'latest' or a build number.
+
+    Only releases that carry this model are offered.  Returns the chosen release
+    as resolve_release() does, "stop" for a quit, or None when the default in
+    `rel` stands (Enter, or GitHub cannot be asked).  The question is asked even
+    when every answer is the same build (the C-460 has one): every model is asked
+    the same way.  Enter takes the default (what an unattended run takes)."""
+    try:
+        rels = list_releases("testing")
+        carry, seen = [], {}
+
+        def has(r):
+            if r["tag_name"] not in seen:
+                seen[r["tag_name"]] = release_carries(r, [model])
+            return seen[r["tag_name"]]
+
+        stable = next((r for r in rels if not r.get("prerelease") and has(r)), None)
+        latest = next((r for r in rels if has(r)), None)
+        for r in rels:
+            if len(carry) >= 8:
+                break
+            if has(r):
+                carry.append(r)
+    except SystemExit:
+        raise
+    except Exception as e:                            # noqa: BLE001
+        note("GitHub could not be asked which builds exist (%s)" % e)
+        return None
+    if not carry:
+        return None                                   # no build has the model; the run says so
+    name = MODELS[model]["name"]
+
+    def line(word, r, extra=""):
+        return "  %-7s %-10s %s%s" % (word, short_tag(r["tag_name"]),
+                                      "testing, " if r.get("prerelease") else "accepted, ",
+                                      (r.get("published_at") or "")[:10] + extra)
+
+    tell("")
+    tell("Which build of OpenWrt for this %s?" % name)
+    tell("")
+    if stable is None:
+        tell("  stable  none yet: no build for this AP has been accepted")
+    elif latest is not None and stable["tag_name"] == latest["tag_name"]:
+        tell(line("stable", stable, "   (also the latest)"))
+    else:
+        tell(line("stable", stable))
+    if latest is not None and (stable is None or stable["tag_name"] != latest["tag_name"]):
+        tell(line("latest", latest))
+    others = [short_tag(r["tag_name"]).replace("build ", "") for r in carry
+              if r["tag_name"] not in {(stable or {}).get("tag_name"), (latest or {}).get("tag_name")}]
+    if others:
+        tell("  or type a build number: %s" % ", ".join(others))
+    tell("")
+    default_tag = (rel or {}).get("tag")
+    default = ("stable" if stable and default_tag == stable["tag_name"]
+               else "latest" if latest and default_tag == latest["tag_name"]
+               else short_tag(default_tag).replace("build ", "") if default_tag
+               else "stable" if stable else "latest")
+    while True:
+        ans = ask("Build [%s]: " % default,
+                  "--tag, or --channel stable|testing").strip().lower()
+        if ans in ("", "default"):
+            return None
+        if ans in ("q", "quit", "exit", "stop", "nothing"):
+            return "stop"
+        pick = None
+        if ans == "stable":
+            pick = stable
+            if pick is None:
+                tell("No build has been accepted for this AP yet.  Type latest, or a build number.")
+                continue
+        elif ans in ("latest", "testing", "newest", "newest build"):
+            pick = latest
+        else:
+            want = re.sub(r"^(build|b)\s*", "", ans)
+            if want.isdigit():
+                pick = next((r for r in rels if build_num(r["tag_name"]) == int(want)), None)
+            else:
+                pick = next((r for r in rels if r["tag_name"].lower() == ans), None)
+            if pick is None or not has(pick):
+                tell("There is no build %s for the %s.  Builds that have it: %s."
+                     % (ans, name, ", ".join(short_tag(r["tag_name"]).replace("build ", "")
+                                              for r in carry)))
+                continue
+        return _rel_summary(pick)
+
+
 def build_words(rel):
     """'build 157 (testing, 2026-11-10)' for the screen."""
     if not rel:
@@ -5231,7 +5324,8 @@ def main():
     ap.add_argument("--password", help="that user's password (default: none on "
                                       "OpenWrt, 'config' on Arista's firmware)")
     ap.add_argument("--ap-ip", help="the address U-Boot uses (default host/24 .230)")
-    ap.add_argument("--tag", help="release tag (default: the newest accepted release that has this AP's model)")
+    ap.add_argument("--tag", help="release tag (default: the newest accepted release that has this AP's model; "
+                                  "a run in a terminal asks which build: stable, latest or a number)")
     ap.add_argument("--channel", choices=("stable", "testing"), default=None,
                     help="stable: accepted releases only; testing: the newest build, "
                          "pre-releases included (default: accepted, or testing where a "
@@ -5393,6 +5487,7 @@ def main():
         refuse_unsupported(model)
     PURPOSE = "update" if (action == "update" or (action is None and not stock)) else "install"
     asked_for = PURPOSE
+    pinned = bool(a.tag) or a.channel is not None     # the build was named on the command line
     rel = resolve_release(a, model) if action not in ("backup", "verify") else None
     ahead = False
     if not stock and PURPOSE == "update" and not a.tag and build_num(who.get("build")) is not None:
@@ -5439,6 +5534,21 @@ def main():
         a.tag = rel["tag"]                    # what was shown is what is fetched
     elif PURPOSE != asked_for:
         rel = None                            # the menu changed what the release is for
+    if (action in ("install", "update", "ramboot") and interactive and not pinned
+            and not a.offline and not a.image):
+        pick = choose_build(model, rel)       # stable, latest, or a build number
+        if pick == "stop":
+            tell("")
+            tell("Nothing was changed.")
+            return
+        if pick:
+            rel, a.tag = pick, pick["tag"]
+            if action == "update" and pick["tag"] == who.get("build"):
+                tell("")
+                tell("It already runs %s.  Nothing was changed." % short_tag(pick["tag"]))
+                return
+        if rel:
+            rel["newer"] = None               # latest was just offered
     if action in ("install", "update", "restore", "ramboot") and not a.yes:
         tell("")
         if action == "install":
