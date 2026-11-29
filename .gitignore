@@ -2,3 +2,5 @@
 field-run-*/
 arista-openwrt-files/
 
+__pycache__/
+*.pyc
