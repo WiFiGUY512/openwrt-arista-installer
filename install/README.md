@@ -40,7 +40,15 @@ What would you like to do?
 
 Choice [1-3]: 1
 
-Ready to install OpenWrt, build 42 (2026-10-26), on this C-260.
+Which build of OpenWrt for this C-260?
+
+  stable  build 239  accepted, 2026-11-27
+  latest  build 255  testing, 2026-11-30
+  or type a build number: 159, 157, 155, 112, 108, 105
+
+Build [stable]:
+
+Ready to install OpenWrt, build 239 (2026-11-27), on this C-260.
 
   - Its own firmware is saved to this PC first, so it can be put back.
   - Arista's firmware also stays in the AP's second slot as a fallback.
@@ -64,27 +72,28 @@ Done.  OpenWrt is running on this C-260, at 192.168.1.51.
          Run this tool again to put it back.
 ```
 
-It finds the AP, reads the model from the AP itself, picks the build for that
-model, and asks one question. After you answer it runs to the end by itself.
+It finds the AP, reads the model from the AP itself, asks which build you want
+(Enter takes the stable one), and asks you to confirm. After that it runs to
+the end by itself.
 From then on the AP is an ordinary OpenWrt device: update it from its own web
 page or with `sysupgrade`, or run this tool again and it offers the update.
 
 ## Which models
 
-| Model | Over the network | Notes |
-|---|---|---|
-| C-230 | yes | installed and put back to Arista on a unit, twice each |
-| C-260 | yes | installed and put back on a unit (Arista 11.0.1); the way in is confirmed on 16.1.0 |
-| C-360 | yes | installed on a unit (Arista 20.0.0); putting Arista back with the tool has not been run on one yet |
-| C-460 | yes | installed and put back on a unit (Arista 18.2.0) |
-| W-118 | yes | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |
-| W-318 | yes | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
-| C-200 | yes | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |
-| C-130 | yes | installed on a unit (Arista 13.0.2); Arista's copy in the second slot is kept and was seen to start; switching back with the tool has not been run on one yet |
-| O-105 | yes | installed and switched back to Arista on a unit (Arista 8.8.2, build 226); Arista's copy in the second slot is kept |
+| Model | What has been tried on a unit |
+|---|---|
+| C-230 | installed and put back to Arista on a unit, twice each |
+| C-260 | installed and put back on a unit (Arista 11.0.1); the way in is confirmed on 16.1.0 |
+| C-360 | installed on a unit (Arista 20.0.0); putting Arista back with the tool has not been run on one yet |
+| C-460 | installed and put back on a unit (Arista 18.2.0) |
+| W-118 | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |
+| W-318 | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
+| C-200 | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |
+| C-130 | installed on a unit (Arista 13.0.2); Arista's copy in the second slot is kept and was seen to start; switching back with the tool has not been run on one yet |
+| O-105 | installed and switched back to Arista on a unit (Arista 8.8.2, build 226); Arista's copy in the second slot is kept |
 
-An AP of any of these models that already runs this OpenWrt port can be
-**updated** with the same tool.
+Every model installs over the network. An AP of any of these models that
+already runs this OpenWrt port can be **updated** with the same tool.
 
 ## What it needs
 
