@@ -28,15 +28,23 @@ irm https://raw.githubusercontent.com/WiFiGUY512/openwrt-arista-installer/main/i
 curl -fsSL https://raw.githubusercontent.com/WiFiGUY512/openwrt-arista-installer/main/install/get.sh | sh
 ```
 
-It finds the AP, reads its model, picks the build for that model, asks one
-question, and runs to the end. **[install/README.md](install/README.md)** shows
-what you will see, what it needs, and what to do if it stops.
+It finds the AP, reads its model, asks which build you want (Enter takes the
+stable one), asks you to confirm, and runs to the end. Every model below
+installs this way. **[install/README.md](install/README.md)** shows what you
+will see, what it needs, and what to do if it stops.
 
-| Model | Installs over the network |
+## Models
+
+| OpenWrt target | Models |
 |---|---|
-| C-130, C-200, C-230, C-260, C-360 | yes |
-| O-105, W-118, W-318 | yes |
-| C-460 | yes |
+| qualcommax / ipq807x | C-230, C-260, C-360 |
+| qualcommax / ipq60xx | C-200, W-318 |
+| qualcommbe / ipq95xx | C-460 |
+| ipq40xx | O-105, W-118 |
+| ipq806x | C-130 |
+
+[STATUS.md](STATUS.md) has the build, install proof and upstream progress for
+each model.
 
 ## Update
 
@@ -65,21 +73,19 @@ saved.
 ## Builds
 
 **[STATUS.md](STATUS.md)** lists every published build, which models it
-carries, upstream progress and the known issues. New builds are published as
-pre-releases (testing) and promoted once they have run for a while; the
-installer takes the newest promoted build for a model, and the newest testing
-build where a model has none yet.
+carries, upstream progress and the known issues. Builds 239, 247 and 249 are
+the first public release. New builds are published as pre-releases (testing)
+and promoted to stable once they have run for a while.
 
-Each release has, for each model:
+The installer asks which build you want: `stable` (the newest promoted build
+for your model, and what Enter takes), `latest` (the newest build, testing
+included) or a build number such as `239`. Only builds that carry your model
+are offered. To skip the question, name the build with `--tag` or
+`--channel stable|testing`.
 
-| File | What it is for |
-|---|---|
-| `...-initramfs-uImage.itb` | the installer's temporary system, started from memory |
-| `...-squashfs-factory.ubi` | what a first install writes (the C-200, C-230, C-260, C-360, O-105) |
-| `...-squashfs-sysupgrade.bin` | updates, and the first install on the C-130, C-460, W-118 and W-318 |
-| `<model>-install-SHA256SUMS`, `SHA256SUMS`, `index.json` | checksums the installer verifies |
-
-You do not need to download any of them yourself: the installer does.
+You do not need to download anything from a release yourself: the installer
+fetches and checks what it needs. The one file you may want is a model's
+`...-squashfs-sysupgrade.bin`, for updating by hand (see Update above).
 
 ## If the installer cannot reach an AP
 
