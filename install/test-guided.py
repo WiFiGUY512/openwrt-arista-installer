@@ -65,6 +65,13 @@ check("device info: firmware 11 ('The device model is', bracketed build)",
 i = af.parse_device_info(V16)
 check("device info: firmware 16 (aligned colons)", i["name"] == "C-260" and i["firmware"] == "16.1.0-51.6", i)
 check("device info: nothing recognisable gives no model", af.parse_device_info("Invalid command")["name"] is None)
+AP420 = ("Device Model   : AP420\r\nDevice MAC     : 00:01:21:00:00:08\r\nSerial Number  : X\r\n"
+         "Platform Sub ID: 2\r\nDevice Version : 13.0.2\r\nDevice Build   : 13.0.2-28.902\r\n")
+i = af.parse_device_info(AP420)
+check("device info: a WatchGuard AP420 on 13.0.2 (two-letter model, 'Device MAC')",
+      i == {"name": "AP420", "firmware": "13.0.2-28.902", "mac": "00:01:21:00:00:08"}, i)
+check("  the AP420 is taken as a C-130, and WatchGuard's MAC block is one the tool looks for",
+      af.MODEL_ALIASES.get(af.model_key(i["name"]), ("",))[0] == "c130" and "00:01:21" in af.AP_OUIS)
 
 check("build number and short tag", af.build_num(T % "157-g0500cfe") == 157
       and af.short_tag(T % "157-g0500cfe") == "build 157" and af.build_num("v2026.10.17.1") is None)

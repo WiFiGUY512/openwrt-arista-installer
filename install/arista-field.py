@@ -4466,7 +4466,13 @@ def find_ap(prefix, timeout, want_ram=None, skip=(), mac=None):
 AP_OUIS = ("30:86:2d", "e4:d1:24", "e0:1c:a7",
            "88:b1:e1",              # the W-118's (the older Mojo block)
            "30:b6:2d",              # an O-105's (Mojo, 2017)
-           "00:11:74")              # a C-130's (the AirTight block, older still)
+           "00:11:74",              # a C-130's (the AirTight block, older still)
+           "00:01:21")              # WatchGuard's: its AP420 is a C-130 (forum, 2026-12-02)
+
+# Models sold under another name: the same board and the same images.  The
+# WatchGuard AP420 is the C-130 (tmn505's device lists it; WatchGuard resold
+# Mojo hardware).  Its Arista firmware calls itself "AP420" (13.0.2-28.902).
+MODEL_ALIASES = {"ap420": ("c130", "WatchGuard AP420")}
 
 
 def _private(ip):
@@ -4552,7 +4558,7 @@ def parse_device_info(text):
                      "Device MAC address: 30:86:2D:..".
     11.x and 8.x:    "The device model is C-260.", "Device Build: [11.0.1-49]"."""
     info = {"name": None, "firmware": None, "mac": None}
-    mm = re.search(r"device model(?:\s+is|\s*:)\s*\[?([A-Za-z]-?\d+\w*)", text, re.I)
+    mm = re.search(r"device model(?:\s+is|\s*:)\s*\[?([A-Za-z]{1,3}-?\d+\w*)", text, re.I)
     if mm:
         info["name"] = mm.group(1).upper()
     for pat in (r"Device Build\s*:\s*\[?\s*([0-9][^\]\s]*)",
@@ -4561,7 +4567,8 @@ def parse_device_info(text):
         if mm:
             info["firmware"] = mm.group(1).strip()
             break
-    mm = re.search(r"MAC address\s*:\s*\[?\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", text, re.I)
+    # "Device MAC address:" on most; "Device MAC     :" on 13.x (a WatchGuard AP420).
+    mm = re.search(r"MAC(?: address)?\s*:\s*\[?\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", text, re.I)
     if mm:
         info["mac"] = mm.group(1).lower()
     return info
@@ -4649,8 +4656,12 @@ def _probe_stock(ip, user, password, timeout):
         if not info["name"]:
             return None
         key = model_key(info["name"])
+        alias = MODEL_ALIASES.get(key)
+        if alias:
+            key = alias[0]
         return {"ip": ip, "kind": "stock", "model": key if key in MODELS else None,
-                "name": MODELS[key]["name"] if key in MODELS else info["name"],
+                "name": ("%s (a %s)" % (alias[1], MODELS[key]["name"]) if alias
+                         else MODELS[key]["name"] if key in MODELS else info["name"]),
                 "mac": info["mac"] or "", "firmware": info["firmware"],
                 "user": user, "password": password}
     except Exception:
