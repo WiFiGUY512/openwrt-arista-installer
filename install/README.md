@@ -158,9 +158,14 @@ that file if you are stuck.
 ## Arista firmware 22 and later
 
 On an AP running Arista 22.x (the C-360 and W-318 can), the network
-installer's way in does not work; 18.x and older are fine. Until there is a
-new way in, the tool can save such an AP's own firmware through its console
-cable instead, whatever firmware it runs:
+installer's way in may not work; 18.x and older are fine. Two ways around it:
+
+- **Downgrade the AP to Arista 18.x first**, then run the installer as usual.
+  A user with an AP on 22 has installed this way.
+- **Use the console cable**, which works whatever firmware the AP runs. Today
+  it saves the AP's own firmware; installing OpenWrt through it is coming.
+
+To save an AP's firmware through its console cable:
 
 ```sh
 python arista-field.py --serial COM5 --backup-only          # Windows
