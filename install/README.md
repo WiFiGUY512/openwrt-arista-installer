@@ -155,6 +155,30 @@ nothing.
 Every run writes a full log; its path is on the last line. Open an issue with
 that file if you are stuck.
 
+## Arista firmware 22 and later
+
+On an AP running Arista 22.x (the C-360 and W-318 can), the network
+installer's way in does not work; 18.x and older are fine. Until there is a
+new way in, the tool can save such an AP's own firmware through its console
+cable instead, whatever firmware it runs:
+
+```sh
+python arista-field.py --serial COM5 --backup-only          # Windows
+python arista-field.py --serial /dev/ttyUSB0 --backup-only  # Linux
+```
+
+It needs a console cable from the AP's console port to the PC, the AP's
+network port on the same network as the PC, and the `pyserial` library (the
+tool offers to install it). Turn the AP off and on when it asks. It stops the
+boot loader, starts the installer from memory over the network, copies the
+AP's whole flash to this PC and checks every part of it, then restarts the AP
+on its own firmware. Nothing on the AP is written, and nothing is saved in its
+boot loader. The copy goes in the same `backups` folder as a network install's.
+
+Installing OpenWrt through the console is not available yet. The one-line
+commands above leave `arista-field.py` in the `arista-openwrt` folder in your
+home folder; run it from there.
+
 ## Running it directly
 
 The one-line commands above download `arista-field.py` into

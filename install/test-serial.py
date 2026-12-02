@@ -1,0 +1,433 @@
+"""Checks for the console path (--serial).  No AP, no cable, no network.
+
+    python test-serial.py
+
+A fake console plays an Arista boot loader and the RAM installer's shell; the
+SSH side (the backup and the install) is mocked.  What is checked: the boot
+loader is stopped only after a boot banner, the model is read from its
+environment, the installer is started with setenv/tftpboot/bootm alone (never
+saveenv), every partition is saved and checked, and a backup-only run writes
+nothing to the AP.
+"""
+import contextlib
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("af", os.path.join(HERE, "arista-field.py"))
+af = importlib.util.module_from_spec(spec)
+sys.modules["af"] = af
+spec.loader.exec_module(af)
+
+RESULTS = []
+
+
+def check(name, cond, detail=""):
+    RESULTS.append(bool(cond))
+    print("%s  %s%s" % ("ok  " if cond else "FAIL", name, ("\n        " + str(detail)[-600:]) if detail and not cond else ""))
+
+
+C360_ENV = ("baudrate=115200\nbootcmd=run ubootscript\nbootdelay=2\nethaddr=0:3:7f:0:0:2\n"
+            "machid=8010008\npri=1\nubootscript=run ba1\n")
+W318_ENV = ("bootcmd=env default default_env_version; run ubootscriptv2\nethaddr=e4:d1:24:0:0:3\n"
+            "machid=8030002\nbootargs=console=ttyMSM0,115200n8 root=/dev/mmcblk0p2 rootwait\n")
+C200_ENV = "bootcmd=run ubootscript\nethaddr=e4:d1:24:0:0:6\nmachid=8030002\n"
+W118_ENV = "bootcmd=run ubootscript\nethaddr=88:b1:e1:0:0:4\nmachid=8010001\n"
+O105_ENV = "bootcmd=run ubootscript\nethaddr=30:b6:2d:0:0:5\nmachid=8010001\n"
+
+
+class FakeAP:
+    """A serial port with an Arista boot loader and then OpenWrt's RAM installer
+    behind it.  `boots` says how each power-on goes: 'stop' (the stop string
+    is taken) or 'miss' (it boots its firmware before being stopped)."""
+
+    PROMPT = "IPQ807x# "
+
+    def __init__(self, env=C360_ENV, boots=("stop",), at_prompt=False, tftp_fail=0):
+        self.env = env
+        self.boots = list(boots)
+        self.state = "uboot" if at_prompt else "off"
+        self.out = ""
+        self.line = ""
+        self.typed_uboot = []
+        self.typed_linux = []
+        self.keys = ""
+        self.reads = 0
+        self.tftp_fail = tftp_fail
+        self.sent_before_banner = ""
+
+    # pyserial's side
+    def read(self, n):
+        self.reads += 1
+        if self.state == "off" and self.reads > 3:
+            self._power_on()
+        chunk, self.out = self.out[:n], self.out[n:]
+        return chunk.encode("latin-1")
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+    def _power_on(self):
+        how = self.boots.pop(0) if self.boots else "stop"
+        self.state = "banner-" + how
+        self.keys = ""
+        self.out += "\r\nFormat: Log Type - Time(microsec) - Message\r\n\r\nU-Boot 2016.01 (Arista)\r\nDRAM:  1 GiB\r\n"
+
+    def write(self, data):
+        s = data.decode("latin-1")
+        if self.state == "off":
+            self.sent_before_banner += s
+            return
+        if self.state.startswith("banner-"):
+            self.keys += s
+            if self.state == "banner-miss" and len(self.keys) > 40:
+                self.out += "## Booting kernel from FIT Image at 44000000 ...\r\nStarting kernel ...\r\n"
+                self.state = "off"
+                self.reads = 0
+            elif self.state == "banner-stop" and af.STOP_KEY in self.keys:
+                self.state = "uboot"
+                self.out += "\r\n" + self.PROMPT
+            return
+        for ch in s:
+            self._key(ch)
+
+    def _key(self, ch):
+        if ch == "\x03":
+            self.line = ""
+            self.out += "<INTERRUPT>\r\n" + (self.PROMPT if self.state == "uboot" else "root@OpenWrt:/# ")
+            return
+        if ch != "\r":
+            self.line += ch
+            self.out += ch                        # echo
+            return
+        line, self.line = self.line, ""
+        self.out += "\r\n"
+        if self.state == "uboot":
+            self._uboot(line)
+        elif self.state == "linux-wait":
+            self.state = "linux"
+            self.out += "root@OpenWrt:/# "
+        elif self.state == "linux":
+            self._linux(line)
+
+    def _uboot(self, line):
+        self.typed_uboot.append(line)
+        cmd = line.strip()
+        if cmd == "printenv":
+            self.out += self.env.replace("\n", "\r\n") + "\r\nEnvironment size: 1234/65532 bytes\r\n"
+        elif cmd.startswith("tftpboot"):
+            if self.tftp_fail > 0:
+                self.tftp_fail -= 1
+                self.out += "TFTP from server 192.168.1.20\r\nT T T \r\nRetry count exceeded; starting again\r\n"
+            else:
+                self.out += "Loading: ##########\r\n done\r\nBytes transferred = 23068672 (1600000 hex)\r\n"
+        elif cmd.startswith("bootm"):
+            self.out += ("## Loading kernel from FIT Image at a0000000 ...\r\nStarting kernel ...\r\n\r\n"
+                         "[    0.000000] Booting Linux on physical CPU 0x0\r\n"
+                         "Please press Enter to activate this console.\r\n")
+            self.state = "linux-wait"
+            return
+        elif cmd and not cmd.startswith(("setenv", "ethspeed", "md")):
+            self.out += "Unknown command '%s' - try 'help'\r\n" % cmd
+        self.out += self.PROMPT
+
+    def _linux(self, line):
+        self.typed_linux.append(line)
+        mm = re.match(r'echo "__A""(\d+)__"; (.*); echo "__B""\1__"$', line)
+        if not mm:
+            self.out += "root@OpenWrt:/# "
+            return
+        n, cmd = mm.group(1), mm.group(2)
+        res = ""
+        if cmd == "cat /tmp/sysinfo/board_name":
+            res = "arista,c-360"
+        elif cmd.startswith("ip -4 -o addr"):
+            res = "5: br-lan    inet 192.168.1.53/24 brd 192.168.1.255 scope global br-lan"
+        elif cmd == "ls /sys/class/net":
+            res = "br-lan eth0 lo"
+        self.out += "__A%s__\r\n%s%s__B%s__\r\nroot@OpenWrt:/# " % (n, res, "\r\n" if res else "", n)
+
+
+def console(fake):
+    return af.Console("FAKE", ser=fake)
+
+
+@contextlib.contextmanager
+def patched(**kw):
+    saved = {k: getattr(af, k) for k in kw}
+    for k, v in kw.items():
+        setattr(af, k, v)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            setattr(af, k, v)
+
+
+class Died(Exception):
+    pass
+
+
+def raising_die(msg, hint=None):
+    raise Died(str(msg) + ("\n" + hint if hint else ""))
+
+
+quiet = dict(tell=lambda *a, **k: None, say=lambda *a, **k: None)
+af.time.sleep = lambda s: None          # nothing in here needs real waiting
+
+# ------------------------------------------------------------- the boot loader --
+
+fake = FakeAP()
+with patched(**quiet):
+    af.catch_uboot(console(fake), minutes=0.05)
+check("stops the boot loader with Arista's stop string, after the banner", fake.state == "uboot")
+check("  nothing but a bare Enter goes out before a boot banner is seen",
+      set(fake.sent_before_banner) <= {"\r"}, repr(fake.sent_before_banner))
+
+fake = FakeAP(boots=("miss", "stop"))
+said = []
+with patched(tell=lambda *a, **k: said.append(a[0] if a else ""), say=lambda *a, **k: None):
+    af.catch_uboot(console(fake), minutes=0.05)
+check("a missed window says so and waits for the next power-on",
+      fake.state == "uboot" and any("before it could be stopped" in x for x in said), said)
+
+fake = FakeAP(boots=())
+fake.state = "off"
+fake.reads = -10 ** 9                   # never powers on
+with patched(die=raising_die, **quiet):
+    try:
+        af.catch_uboot(console(fake), minutes=0.0005)
+        ok = False
+    except Died as e:
+        ok = "not stopped" in str(e) and "Nothing was written" in str(e)
+check("no boot at all: stops in time and says nothing was written", ok)
+
+fake = FakeAP(at_prompt=True)
+c = console(fake)
+with patched(**quiet):
+    af.catch_uboot(c, minutes=0.05)
+    env, text = af.uboot_env(c)
+check("an AP already at the prompt is used as it is; printenv is read",
+      env.get("machid") == "8010008" and "printenv" in fake.typed_uboot, env)
+
+# --------------------------------------------------------------- which model --
+
+def model_of(env_text, want=None):
+    env = dict(l.split("=", 1) for l in env_text.strip().splitlines())
+    return af.serial_model(env, want)
+
+
+check("board id 8010008 is the C-360", model_of(C360_ENV) == "c360")
+check("8030002 with an eMMC boot is the W-318", model_of(W318_ENV) == "w318")
+check("8030002 without one is the C-200", model_of(C200_ENV) == "c200")
+check("8010001 with the 88:b1:e1 block is the W-118", model_of(W118_ENV) == "w118")
+check("8010001 with the 30:b6:2d block is the O-105", model_of(O105_ENV) == "o105")
+with patched(die=raising_die):
+    try:
+        model_of(C360_ENV, "w318")
+        ok = False
+    except Died as e:
+        ok = "not a W-318" in str(e)
+check("--model that disagrees with the boot loader is refused", ok)
+with patched(die=raising_die):
+    try:
+        model_of("machid=deadbeef\n")
+        ok = False
+    except Died as e:
+        ok = "--model" in str(e)
+check("an unknown board id without --model asks for it (unattended)", ok)
+check("an unknown board id with --model takes it", model_of("machid=deadbeef\n", "c360") == "c360")
+
+# --------------------------------------------------------- start the installer --
+
+tmp = tempfile.mkdtemp(prefix="af-serial-")
+itb = os.path.join(tmp, "openwrt-arista_c-360-initramfs-uImage.itb")
+with open(itb, "wb") as f:
+    f.write(b"\0" * 64 + b"config@hk09\0" + b"\0" * 64)
+
+
+class NoTftp:
+    def __init__(self, files, port=69):
+        self.files = files
+
+
+fake = FakeAP(at_prompt=True, tftp_fail=2)
+c = console(fake)
+run = af.Run()
+with patched(Tftp=NoTftp, **quiet):
+    booted = af.serial_ramboot(c, run, "c360", itb, "192.168.1.20", "192.168.1.230")
+typed = fake.typed_uboot
+check("the installer is fetched and started: setenv, tftpboot (retried), bootm",
+      any(t.startswith("setenv serverip 192.168.1.20") for t in typed)
+      and sum(t.startswith("tftpboot 0xA0000000 c360.itb") for t in typed) == 3
+      and typed[-1] == "bootm 0xA0000000#config@hk09", typed)
+check("  nothing is saved: no saveenv, no fw_setenv, no write to flash",
+      not any(re.search(r"saveenv|env save|nand write|mmc write|erase|sf write", t) for t in typed), typed)
+check("  and the run counts no environment or flash writes", not run.env_writes and not run.flash_writes)
+
+with patched(**quiet):
+    ip, board = af.serial_find_installer(c, "192.168.1.230", mk=booted)
+check("the installer's console gives its address and board", ip == "192.168.1.53" and board == "arista,c-360",
+      (ip, board))
+check("  kernel messages are silenced before anything is read", fake.typed_linux
+      and "dmesg -n 1" in fake.typed_linux[0], fake.typed_linux[:1])
+
+# -------------------------------------------------------------- the backup --
+
+PARTS = {"mtd0": b"\x11" * 4096, "mtd1": b"\x22" * 8192, "mtd2": bytes(range(256)) * 64}
+MTD = ('dev:    size   erasesize  name\nmtd0: 00001000 00010000 "0:SBL1"\n'
+       'mtd1: 00002000 00010000 "0:HLOS"\nmtd2: 00004000 00020000 "rootfs"\n'
+       'mtd3: 00003e00 0001f000 "ubi_rootfs"\n')
+commands = []
+
+
+def fake_exec(target, cmd, timeout=120):
+    commands.append(cmd)
+    if cmd == "cat /proc/mtd":
+        return MTD, 0
+    mm = re.match(r"md5sum /dev/(\w+)", cmd)
+    if mm:
+        return hashlib.md5(PARTS[mm.group(1)]).hexdigest() + "\n", 0
+    return "", 0
+
+
+def fake_stream(target, cmd, path, timeout=3600):
+    commands.append(cmd)
+    dev = re.search(r"/dev/(\w+)", cmd).group(1)
+    with open(path, "wb") as f:
+        f.write(gzip.compress(PARTS[dev]))
+    return os.path.getsize(path), "", 0
+
+
+out = os.path.join(tmp, "backup")
+card = {"model": "c360", "mac": "30:86:2d:00:00:01", "host": "192.168.1.53"}
+with patched(exec_t=fake_exec, stream=fake_stream, **quiet):
+    man = af.serial_backup(object(), card, out, C360_ENV)
+names = [p["name"] for p in man["partitions"]]
+check("the backup saves every partition, not the UBI volume views",
+      names == ["0:SBL1", "0:HLOS", "rootfs"], names)
+check("  each one checked against the AP's own md5", all(
+    p["md5"] == hashlib.md5(PARTS[p["dev"]]).hexdigest() for p in man["partitions"]))
+check("  with a manifest, SHA256SUMS, the boot loader's environment and /proc/mtd",
+      all(os.path.exists(os.path.join(out, n)) for n in
+          ("manifest.json", "SHA256SUMS", "u-boot-env.txt", "proc-mtd.txt"))
+      and json.load(open(os.path.join(out, "manifest.json")))["via"] == "serial")
+check("  and it only reads: no write command was run", not any(
+    re.search(r"\b(dd|mtd write|flash_erase|nandwrite|ubiformat|fw_setenv|sysupgrade)\b", x) for x in commands),
+    commands)
+
+bad = dict(PARTS)
+
+
+def flaky_stream(target, cmd, path, timeout=3600):
+    dev = re.search(r"/dev/(\w+)", cmd).group(1)
+    with open(path, "wb") as f:
+        f.write(gzip.compress(PARTS[dev][:-1] + b"X" if dev == "mtd1" else PARTS[dev]))
+    return 0, "", 0
+
+
+with patched(exec_t=fake_exec, stream=flaky_stream, die=raising_die, **quiet):
+    try:
+        af.serial_backup(object(), card, os.path.join(tmp, "bad"), C360_ENV)
+        ok = False
+    except Died as e:
+        ok = "does not match" in str(e) and "Nothing was written" in str(e)
+check("a copy that does not match the AP's read stops the run, nothing written", ok)
+
+# ------------------------------------------------------------ the whole run --
+
+
+class Args:
+    def __init__(self, **kw):
+        self.serial, self.model, self.pc_ip, self.ap_ip = "FAKE", None, "192.168.1.20", None
+        self.backup_only = self.install = self.yes = self.no_wait = self.offline = False
+        self.tag, self.channel, self.backup_dir, self.files = None, None, None, tmp
+        self.__dict__.update(kw)
+
+
+def whole_run(fake, args, interactive=False, answers=()):
+    calls = []
+    ans = list(answers)
+    out_buf = io.StringIO()
+    p = dict(
+        Console=lambda port, baud=115200, ser=None: af.Console.__new__(af.Console),
+        ensure_pyserial=lambda i: None,
+        release_files=lambda a, model: (itb, "f.ubi", "sums", "v2026.10.17.1-239-g4663d56"),
+        resolve_release=lambda a, model: {"tag": "v2026.10.17.1-239-g4663d56", "testing": False,
+                                          "published": "2026-11-27", "newer": None},
+        choose_build=lambda model, rel: None,
+        check_ports=lambda t, s: calls.append("check_ports"),
+        Tftp=NoTftp,
+        check_installer=lambda ip, timeout=8, mac=None: (object(), "arista,c-360", "tmpfs", "30:86:2d:00:00:01"),
+        exec_t=fake_exec, stream=fake_stream,
+        do_install=lambda run, card, ip, ubi, sums: calls.append(("do_install", ip)),
+        finish_install=lambda a, run, card, prefix, bdir, work: calls.append(("finish", bdir)),
+        ask=lambda prompt, hint: ans.pop(0),
+        BACKUPS=os.path.join(tmp, "backups"),
+    )
+    con = af.Console("FAKE", ser=fake)
+    p["Console"] = lambda port, baud=115200, ser=None: con
+    died = None
+    with patched(**p), contextlib.redirect_stdout(out_buf):
+        try:
+            af.serial_main(args, af.Run(), interactive)
+        except SystemExit as e:
+            died = e.code
+    return calls, out_buf.getvalue(), died
+
+
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(backup_only=True, yes=True))
+check("--serial --backup-only --yes: stops U-Boot, starts the installer, saves, restarts; no install",
+      not died and not any(isinstance(c, tuple) and c[0] == "do_install" for c in calls)
+      and "Nothing on the AP was written" in text, text[-500:])
+check("  the boot loader was never told to save", not any("saveenv" in t for t in fake.typed_uboot))
+check("  the backup is filed under the model and the installer's MAC",
+      os.path.isdir(os.path.join(tmp, "backups", "c360-30862d000001")), os.listdir(os.path.join(tmp, "backups")))
+
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(install=True, yes=True))
+check("--serial --install is refused while installing over the console is off; the AP is reset",
+      died and not any(isinstance(c, tuple) for c in calls) and "check_ports" not in calls
+      and fake.typed_uboot[-1:] == ["reset"] and "not available yet" in text, (calls, text[-300:]))
+
+af.SERIAL_INSTALL = True
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(install=True, yes=True))
+af.SERIAL_INSTALL = False
+inst = [c for c in calls if isinstance(c, tuple)]
+check("with it on: --serial --install --yes: the backup first, then the install, then the wait",
+      not died and [c[0] for c in inst] == ["do_install", "finish"] and inst[0][1] == "192.168.1.53"
+      and inst[1][1] and os.path.exists(os.path.join(inst[1][1], "manifest.json")), (calls, text[-400:]))
+
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2"])
+check("the menu's 'nothing': the boot loader is told to reset, nothing else",
+      not died and fake.typed_uboot[-1:] == ["reset"] and "Nothing was changed" in text
+      and "check_ports" not in calls, (fake.typed_uboot, text[-300:]))
+
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["1", "n"])
+check("answering no at 'Go ahead?': nothing fetched, the AP is reset to its firmware",
+      not died and "check_ports" not in calls and fake.typed_uboot[-1:] == ["reset"], (calls, fake.typed_uboot))
+
+fake = FakeAP()
+out_buf = io.StringIO()
+with contextlib.redirect_stdout(out_buf):
+    calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2"])
+check("the menu offers no install while it is off", "Install OpenWrt" not in text
+      and "Only save this AP's own firmware" in text, text[-400:])
+
+print()
+print("%d checks, %d failed" % (len(RESULTS), RESULTS.count(False)))
+sys.exit(1 if False in RESULTS else 0)

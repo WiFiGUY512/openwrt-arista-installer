@@ -5311,6 +5311,594 @@ def do_update(run, who, image):
     return keep
 
 
+# --- the console path: --serial ---------------------------------------------
+#
+# For an AP this tool cannot get into over the network: Arista 22 and later
+# closed the way in on the C-360 and W-318 (reported 2026-12-01; 18.x works), or
+# a unit whose login is lost.  The console cable only steers: it stops U-Boot and
+# starts the RAM installer from this PC over TFTP, with setenv alone (nothing is
+# saved to the U-Boot environment, so a power cycle puts the AP back on Arista).
+# Everything big goes over Ethernet: at 115200 baud the console moves about
+# 11 KB/s, a day for a C-360's flash.  From the RAM installer on, it is the
+# network path: the whole flash is copied to this PC and checked, then the
+# install is the same one --installer-at runs.
+
+STOP_KEY = "s6.D5r4Gnb89ZEWSW6Kq."   # Arista's bootdelaykey, on every model seen
+UBOOT_PROMPT = re.compile(r"(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=>)[ \t]*$")
+BOOT_BANNER = re.compile(r"U-Boot 20\d\d|Format: Log Type|DRAM:|B -\s+\d+ - |SBL1?,|Hit any key")
+BOOT_MISSED = ("Starting kernel", "## Booting kernel", "UBI: attaching", "ubi0: attaching",
+               "## Checking Image", "Booting kernel from", "Uncompressing Linux", "Booting Linux")
+LINUX_SHELL = re.compile(r"root@[^\s:]+:[^\r\n#]*# ?$")
+# A prompt at the start of a line, whatever was echoed after it.
+UBOOT_PROMPT_LINE = re.compile(r"(?m)^\s*(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=>)")
+# The board id U-Boot keeps in its environment, read off each model's units.
+# Two pairs share one: the C-200 and W-318 (both cp01-c3) and the W-118 and
+# O-105 (both IPQ4019 dk boards); serial_model() tells those apart.  The
+# C-360's was seen on one unit only.
+MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
+           0x8010000: ("c260",), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
+           0x8050c01: ("c460",)}
+OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
+# Saving the firmware over the console has run on a unit (a C-360, 2026-12-02);
+# installing that way has not, so it stays off until it has.
+SERIAL_INSTALL = False
+
+
+def ensure_pyserial(interactive):
+    """The console needs pyserial; offered the way paramiko is."""
+    try:
+        import serial                                 # noqa: F401
+        return
+    except ImportError:
+        pass
+    cmd = [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "pyserial"]
+    tell("The console path needs one more Python library, 'pyserial' (it talks to the cable).")
+    if not interactive or not confirm("Install it now?", "the library (python -m pip install pyserial)"):
+        die("the 'pyserial' library is not installed.\n"
+            "Install it with:  %s -m pip install pyserial\n"
+            "and run this again.  Nothing was changed." % sys.executable)
+    with Heartbeat("Installing pyserial"):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            r = subprocess.run(cmd + ["--user"], capture_output=True, text=True)
+    importlib.invalidate_caches()
+    try:
+        import serial                                 # noqa: F401
+    except ImportError:
+        die("could not install 'pyserial' here.\n%s\nNothing was changed."
+            % " ".join((r.stderr or r.stdout or "").strip().splitlines()[-1:]))
+
+
+def serial_ports():
+    """The serial ports this PC has, for the message when one will not open."""
+    try:
+        from serial.tools import list_ports
+        return ["%s (%s)" % (p.device, p.description) for p in list_ports.comports()]
+    except Exception:
+        return []
+
+
+class Console:
+    """The AP's console.  Everything read is kept (and logged), so a step can
+    look for what came back since its own mark."""
+
+    def __init__(self, port, baud=115200, ser=None):
+        if ser is None:
+            import serial
+            try:
+                ser = serial.serial_for_url(port, baudrate=baud, timeout=0.05)
+            except Exception as e:
+                ports = serial_ports()
+                die("could not open the serial port %s (%s)." % (port, e),
+                    hint="Ports on this PC: %s.\nClose any other program using it (a terminal "
+                         "such as PuTTY), then run this again.\nNothing was changed."
+                         % (", ".join(ports) or "none found"))
+        self.ser = ser
+        self.port = port
+        self.text = ""
+
+    def poll(self):
+        data = self.ser.read(4096)
+        if data:
+            t = data.decode("latin-1").replace("\x00", "")
+            self.text += t
+            m.LOG.write(t)
+        return bool(data)
+
+    def write(self, s):
+        self.ser.write(s.encode("latin-1"))
+        try:
+            self.ser.flush()
+        except Exception:
+            pass
+
+    def mark(self):
+        return len(self.text)
+
+    def since(self, mk):
+        return self.text[mk:]
+
+    def wait_for(self, pats, timeout, mk):
+        """The first of pats (regex or text) in what came after mk:
+        (index, text), or (None, text) on timeout."""
+        end = time.time() + timeout
+        while True:
+            seg = self.since(mk)
+            for i, p in enumerate(pats):
+                if (p.search(seg) if hasattr(p, "search") else p in seg):
+                    return i, seg
+            if time.time() > end:
+                return None, seg
+            self.poll()
+
+    def type_line(self, line, settle=3, check_echo=True):
+        """Type a line in short pieces (an old U-Boot drops characters that come
+        faster than it echoes them), see it echoed whole, then press Enter.
+        Returns the mark after the Enter.  A Linux shell wraps a long line in
+        its echo, so there the caller checks the output instead."""
+        for attempt in (1, 2):
+            mk = self.mark()
+            for i in range(0, len(line), 16):
+                self.write(line[i:i + 16])
+                time.sleep(0.02)
+                self.poll()
+            if not check_echo:
+                mk2 = self.mark()
+                self.write("\r")
+                return mk2
+            i, _ = self.wait_for([line], settle, mk)
+            if i == 0:
+                mk2 = self.mark()
+                self.write("\r")
+                return mk2
+            self.write("\x03")                       # drop the garbled line
+            self.wait_for([UBOOT_PROMPT, LINUX_SHELL], 3, self.mark())
+        die("the console garbles what is typed into it (sent %r, it echoed %r)."
+            % (line[:60], self.since(mk)[-80:]),
+            hint="Check the cable and the port speed (115200 8N1).  Nothing was written.")
+
+    def close(self):
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+
+
+def uboot(con, cmd, timeout=30):
+    """One U-Boot command; what it printed, without its echo or the prompt."""
+    mk = con.type_line(cmd)
+    i, seg = con.wait_for([UBOOT_PROMPT], timeout, mk)
+    if i is None:
+        die("U-Boot did not come back from %r within %d s:\n%s" % (cmd[:60], timeout, seg[-300:]),
+            hint="Power the AP off and on and run this again.  Nothing was written.")
+    return UBOOT_PROMPT.sub("", seg).strip("\r\n")
+
+
+def catch_uboot(con, minutes=5):
+    """Stop U-Boot at its prompt.  The stop string goes out only once a boot
+    banner is seen, so nothing is ever typed into a running Linux's login."""
+    mk = con.mark()          # kept: a boot that starts during the check below counts
+    con.write("\r")
+    if con.wait_for([UBOOT_PROMPT], 2, mk)[0] == 0:
+        return                                       # already at the prompt
+    tell("")
+    tell("Now turn the AP off and on again (unplug its power or PoE cable for a few")
+    tell("seconds).  This watches the console and stops the boot loader.")
+    end = time.time() + minutes * 60
+    seen = False
+    while time.time() < end:
+        con.poll()
+        seg = con.since(mk)
+        if not seen:
+            if BOOT_BANNER.search(seg):
+                seen = True
+                say("  boot loader starting; sending the stop string")
+            continue
+        if UBOOT_PROMPT_LINE.search(seg):
+            con.write("\x03")
+            mk2 = con.mark()
+            con.write("\r")
+            if con.wait_for([UBOOT_PROMPT], 3, mk2)[0] == 0:
+                tell("  Stopped at the boot loader's prompt.")
+                return
+        if any(x in seg for x in BOOT_MISSED):
+            tell("  The AP started its firmware before it could be stopped.  Turn it off and on again.")
+            seen = False
+            mk = con.mark()
+            continue
+        con.write("\r" + STOP_KEY)
+        time.sleep(0.1)
+    die("the boot loader was not stopped within %d minutes." % minutes,
+        hint="Check the console cable is in the AP's console port (not a network port),\n"
+             "that the port is the right one, and that nothing else has it open.  Nothing was written.")
+
+
+def uboot_env(con):
+    text = uboot(con, "printenv", 20)
+    env = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env, text
+
+
+def _norm_mac(mac):
+    parts = (mac or "").lower().split(":")
+    if len(parts) != 6:
+        return ""
+    try:
+        return ":".join("%02x" % int(p, 16) for p in parts)
+    except ValueError:
+        return ""
+
+
+def serial_model(env, want=None, interactive=False):
+    """Which model this is, from U-Boot's environment: its board id, then the
+    MAC block or the boot command where two models share a board id."""
+    try:
+        machid = int(env.get("machid", ""), 16)
+    except ValueError:
+        machid = None
+    cands = MACHIDS.get(machid, ())
+    if len(cands) > 1:
+        oui = _norm_mac(env.get("ethaddr"))[:8]
+        if OUI_MODEL.get(oui) in cands:
+            cands = (OUI_MODEL[oui],)
+        elif set(cands) == {"c200", "w318"}:
+            # The W-318 boots from eMMC; its environment names mmcblk0.
+            cands = ("w318",) if any("mmcblk" in v for v in env.values()) else ("c200",)
+    if want:
+        if want not in MODELS:
+            die("--model %s is not a model this tool knows (%s)." % (want, ", ".join(sorted(MODELS))))
+        if cands and want not in cands:
+            die("the boot loader says this is a %s (board id %x), not a %s."
+                % ("/".join(MODELS[c]["name"] for c in cands), machid, MODELS[want]["name"]),
+                hint="Leave out --model, or check the cable is on the AP you meant.  Nothing was written.")
+        return want
+    if len(cands) == 1:
+        return cands[0]
+    if interactive:
+        opts = list(cands) or sorted(MODELS)
+        tell("")
+        tell("Which model is this AP?%s" % ("" if cands else "  (the boot loader does not say)"))
+        for i, k in enumerate(opts, 1):
+            tell("  %2d  %s" % (i, MODELS[k]["name"]))
+        while True:
+            ans = ask("Model [1-%d]: " % len(opts), "--model").strip()
+            if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                return opts[int(ans) - 1]
+    die("the boot loader's board id (%s) does not say which model this is."
+        % (env.get("machid") or "none"), hint="Name it with --model (for example --model c360).  "
+                                               "Nothing was written.")
+
+
+def serial_ramboot(con, run, model, itb, pc_ip, ap_ip):
+    """Fetch the RAM installer over TFTP and start it, typed at the prompt.
+    setenv only: none of it is saved, and nothing is written to flash."""
+    mdl = MODELS[model]
+    short = "%s.itb" % model
+    if mdl.get("fit_cfg") is None:
+        cfg = None
+    else:
+        cfg, _seen = fit_config_for(itb, mdl["fit_cfg"])
+    run.tftp = Tftp({short: itb, os.path.basename(itb): itb})
+    say("TFTP serving %s as %s on UDP 69." % (os.path.basename(itb), short))
+    load = mdl.get("load_addr", "0x60000000")
+    prefix = ap_ip.rsplit(".", 1)[0]
+    cmds = ["setenv ipaddr %s" % ap_ip, "setenv serverip %s" % pc_ip,
+            "setenv gatewayip %s.1" % prefix, "setenv netmask 255.255.255.0",
+            "setenv bootargs console=ttyMSM0,115200n8 rootwait panic=0"]
+    if mdl.get("netretry", "no"):
+        cmds.append("setenv netretry %s" % mdl.get("netretry", "no"))
+    fdt = mdl.get("fdt_high", "0x4A3E0000")
+    if fdt:
+        cmds.append("setenv fdt_high %s" % fdt)
+    for c in cmds:
+        uboot(con, c)
+    if mdl.get("net_prep"):
+        uboot(con, mdl["net_prep"], 60)
+    # A slow link (the C-460's 10 G PHY took 18-129 s, 2026-11-12) gets more
+    # time; each try is watched, so there is no blind sleep to guess.
+    budget = 300 if model == "c460" else 180
+    end = time.time() + budget
+    tries = 0
+    while True:
+        tries += 1
+        out = uboot(con, "tftpboot %s %s" % (load, short), 150)
+        if re.search(r"Bytes transferred\s*=\s*\d+", out):
+            say("  fetched on try %d" % tries)
+            break
+        if time.time() > end:
+            die("the AP could not fetch the installer from this PC (%d tries):\n%s"
+                % (tries, out.strip()[-300:]),
+                hint="Allow UDP 69 in from the AP through this PC's firewall (on Windows, allow\n"
+                     "Python when asked), check the AP's network cable is on the same network as\n"
+                     "this PC, or give this PC's address with --pc-ip.  Nothing was written;\n"
+                     "turning the AP off and on starts Arista's firmware as before.")
+        if mdl.get("net_wait"):
+            uboot(con, mdl["net_wait"], 60)
+        else:
+            time.sleep(3)
+    boot = "bootm %s#%s" % (load, cfg) if cfg else "bootm %s" % load
+    mk = con.type_line(boot)
+    i, seg = con.wait_for([re.compile(r"Starting kernel|Uncompressing Linux|Booting Linux"), UBOOT_PROMPT],
+                          90, mk)
+    if i != 0:
+        die("U-Boot did not start the installer:\n%s" % seg.strip()[-400:],
+            hint="Nothing was written.  Turn the AP off and on to start Arista's firmware again.")
+    return mk                      # the installer's own start is read from here on
+
+
+def console_sh(con, cmd, timeout=30):
+    """A command at the RAM installer's console shell; its output.  The two
+    markers are printed, not typed: the typed line holds them split by quotes."""
+    n = 1000 + secrets.randbelow(9000)
+    a, b = "__A%d__" % n, "__B%d__" % n
+    line = 'echo "__A""%d__"; %s; echo "__B""%d__"' % (n, cmd, n)
+    mk = con.type_line(line, check_echo=False)
+    i, seg = con.wait_for([re.compile(re.escape(b) + r"\s*\r?\n")], timeout, mk)
+    if i is None:
+        return ""
+    return seg.split(a, 1)[-1].split(b, 1)[0].strip("\r\n")
+
+
+def serial_find_installer(con, ap_ip, timeout=300, mk=None):
+    """The RAM installer's console, then its address on the network.  mk is
+    where the boot started, so a line that came early is not missed."""
+    mk = con.mark() if mk is None else mk
+    i, seg = con.wait_for(["Please press Enter to activate this console", LINUX_SHELL], timeout, mk)
+    if i is None:
+        die("the installer did not finish starting on the console:\n%s" % seg.strip()[-400:],
+            hint="Nothing was written.  Turn the AP off and on to start Arista's firmware again.")
+    for _ in range(5):
+        mk = con.mark()
+        con.write("\r")
+        if con.wait_for([LINUX_SHELL], 6, mk)[0] == 0:
+            break
+    else:
+        die("no shell on the installer's console.", hint="Nothing was written.")
+    console_sh(con, "dmesg -n 1")                    # keep kernel messages off the typed lines
+    board = console_sh(con, "cat /tmp/sysinfo/board_name").strip().splitlines()[-1:] or [""]
+    ip = None
+    end = time.time() + 90
+    while time.time() < end and not ip:
+        out = console_sh(con, "ip -4 -o addr show scope global")
+        for dev, addr in re.findall(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/\d+", out, re.M):
+            if _private(addr):
+                ip = addr
+                break
+        if not ip:
+            time.sleep(3)
+    if not ip:
+        # No DHCP answer on that network: the address U-Boot used is given to it.
+        dev = "br-lan" if "br-lan" in console_sh(con, "ls /sys/class/net") else "eth0"
+        console_sh(con, "ip link set %s up; ip addr add %s/24 dev %s" % (dev, ap_ip, dev))
+        ip = ap_ip
+        say("  no DHCP answer; gave it %s on %s" % (ip, dev))
+    return ip, board[0].strip()
+
+
+def serial_backup(ssh, card, outdir, env_text):
+    """Every partition, read from the RAM installer over SSH and checked
+    against the AP's own md5 of the same flash.  Nothing on the AP is mounted
+    from flash in RAM, so every read is checked."""
+    d = MODELS[card["model"]]
+    os.makedirs(outdir, exist_ok=True)
+    mtd_raw, _ = exec_t(ssh, "cat /proc/mtd", 30)
+    rows = [r for r in mtd_table(mtd_raw) if not is_ubi_volume(r)]
+    emmc_raw = ""
+    if is_emmc(card["model"]):
+        gpt, _ = exec_t(ssh, EMMC_LIST % (d["emmc_disk"], d["emmc_disk"]), 30)
+        er = emmc_table(gpt)
+        emmc_raw = "\n".join("%s %s %d %d" % (r["dev"], r["name"], r["start"], r["blocks"]) for r in er)
+        names = tuple(d.get("slot0_parts", ())) + tuple(d.get("slot1_parts", ()))
+        missing = [n for n in names if not find_part(er, (n,))]
+        if missing:
+            die("this AP's eMMC is not laid out the way this tool expects (no %s)." % ", ".join(missing),
+                hint="Nothing was written.")
+        rows += [find_part(er, (n,)) for n in names]
+    if not rows:
+        die("the installer lists no flash partitions; nothing was saved.", hint="Nothing was written.")
+    manifest = {"model": card["model"], "name": d["name"], "mac": card["mac"],
+                "version": card.get("version") or "?", "host": card.get("host"), "via": "serial",
+                "when": time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime()), "partitions": []}
+    say("")
+    say("Saving this AP's firmware to %s" % outdir)
+    total = 0
+    for r in rows:
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", r["name"])
+        fname = "%s_%s.bin.gz" % (r["dev"], safe)
+        gz = os.path.join(outdir, fname)
+        t0 = time.time()
+        for attempt in (1, 2):
+            out, _ = exec_t(ssh, "md5sum /dev/%s | cut -d' ' -f1" % r["dev"], 900)
+            ap_md5 = out.strip().splitlines()[-1].strip() if out.strip() else ""
+            if not re.fullmatch(r"[0-9a-f]{32}", ap_md5):
+                die("the AP could not read its own %s (%s): %s" % (r["dev"], r["name"], out.strip()[-200:]),
+                    hint="Nothing was written.  Turn the AP off and on and run this again.")
+            with Heartbeat("%s %s (%.0f MiB)" % (r["dev"], r["name"], r["size"] / 1048576.0), 12):
+                stream(ssh, "gzip -1 -c /dev/%s" % r["dev"], gz)
+            raw = gz + ".raw"
+            sha, md5 = gunzip_sha_md5(gz, raw)
+            os.remove(raw)
+            if md5 == ap_md5:
+                break
+            if attempt == 2:
+                die("the copy of %s (%s) does not match the AP's own read of it, twice." % (r["dev"], r["name"]),
+                    hint="Nothing was written.  If it happens again this AP's flash may be failing.")
+        size = os.path.getsize(gz)
+        total += size
+        say("  %-9s %-14s %6.1f MiB -> %5.1f MiB gz, verified (%.1f s)"
+            % (r["dev"], r["name"], r["size"] / 1048576.0, size / 1048576.0, time.time() - t0))
+        entry = {"dev": r["dev"], "name": r["name"], "size": r["size"], "erase": r["erase"],
+                 "file": fname, "sha256": sha, "md5": md5}
+        if r.get("kind") == "emmc":
+            entry.update({"kind": "emmc", "num": r["num"], "start": r["start"], "blocks": r["blocks"]})
+        manifest["partitions"].append(entry)
+    for name, text in (("u-boot-env.txt", env_text), ("proc-mtd.txt", mtd_raw),
+                       ("emmc-partitions.txt", emmc_raw)):
+        if text:
+            with open(os.path.join(outdir, name), "w", encoding="utf-8") as f:
+                f.write(text)
+    with open(os.path.join(outdir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+    with open(os.path.join(outdir, "SHA256SUMS"), "w", encoding="utf-8") as f:
+        for p in manifest["partitions"]:
+            f.write("%s  %s\n" % (p["sha256"], p["file"]))
+    say("Saved %d partitions, %.1f MiB compressed." % (len(manifest["partitions"]), total / 1048576.0))
+    return manifest
+
+
+def serial_main(a, run, interactive):
+    """--serial: the whole run through the console cable plus the network."""
+    global TOTAL_STEPS, PURPOSE, THIS_RUN
+    ensure_pyserial(interactive)
+    if a.pc_ip:
+        pc_ip = a.pc_ip
+    else:
+        prefixes = local_prefixes()
+        if not prefixes:
+            die("this PC has no address on a private network; the AP needs one to fetch the installer from.",
+                hint="Connect this PC and the AP to the same network, or give --pc-ip.")
+        pc_ip = pc_address(prefixes[0] + ".1")
+    prefix = pc_ip.rsplit(".", 1)[0]
+    ap_ip = a.ap_ip or prefix + ".230"
+    con = Console(a.serial)
+    THIS_RUN = run
+    tell("")
+    tell("Using the console on %s.  This PC is %s; the AP borrows %s while it starts" % (a.serial, pc_ip, ap_ip))
+    tell("the installer (a different one with --ap-ip if that address is taken).")
+    catch_uboot(con)
+    env, env_text = uboot_env(con)
+    model = serial_model(env, a.model, interactive)
+    mdl = MODELS[model]
+    mac = _norm_mac(env.get("ethaddr"))
+    tell("     a %s%s" % (mdl["name"], (", boot loader MAC " + mac) if mac else ""))
+    if mdl.get("no_image") or not field_install(model):
+        refuse_unsupported(model)
+    action = "backup" if a.backup_only else "install" if a.install else None
+    if action == "install" and not SERIAL_INSTALL:
+        con.write("reset\r")
+        die("installing through the console is not available yet; this version only saves\n"
+            "the AP's own firmware that way (--serial --backup-only).",
+            hint="Nothing was changed; the AP is starting its own firmware again.")
+    if action is None:
+        if not interactive:
+            die("say what to do: --backup-only.")
+        opts = ([("install", "Install OpenWrt (this AP's own firmware is saved to this PC first)")]
+                if SERIAL_INSTALL else [])
+        opts += [("backup", "Only save this AP's own firmware to this PC (changes nothing)"),
+                 ("stop", "Nothing; leave it as it is")]
+        tell("")
+        tell("What would you like to do?")
+        tell("")
+        for i, (_, text) in enumerate(opts, 1):
+            tell("  %2d  %s" % (i, text))
+        tell("")
+        while action is None:
+            ans = ask("Choice [1-%d]: " % len(opts), "--backup-only").strip().lower()
+            if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                action = opts[int(ans) - 1][0]
+            elif ans in ("q", ""):
+                action = "stop"
+    if action == "stop":
+        con.write("reset\r")
+        tell("")
+        tell("Nothing was changed; the AP is starting its own firmware again.")
+        return
+    PURPOSE = "install"
+    pinned = bool(a.tag) or a.channel is not None
+    rel = resolve_release(a, model)
+    if rel == {}:
+        die("no published build has the %s yet.  Nothing was changed." % mdl["name"])
+    if action == "install" and interactive and not pinned and not a.offline:
+        pick = choose_build(model, rel)
+        if pick == "stop":
+            con.write("reset\r")
+            tell("Nothing was changed.")
+            return
+        if pick:
+            rel = pick
+    if rel and rel.get("tag"):
+        a.tag = rel["tag"]
+    if not a.yes:
+        tell("")
+        if action == "install":
+            tell("Ready to install OpenWrt, %s, on this %s." % (build_words(rel), mdl["name"]))
+            tell("")
+            tell("  - Its whole flash is copied to this PC and checked first, so it can be put back.")
+            tell("  - Then OpenWrt is written, as by the network install.")
+        else:
+            tell("Ready to save this %s's own firmware to this PC." % mdl["name"])
+            tell("")
+            tell("  - Nothing on the AP is written; it starts its own firmware again after.")
+        tell("  - The installer runs from memory; the boot loader's settings are not saved.")
+        tell("  - Keep the AP powered and its network cable on this PC's network.")
+        if os.name == "nt":
+            tell("  - If Windows asks whether Python may accept connections, allow it.")
+        tell("")
+        if not confirm("Go ahead?"):
+            con.write("reset\r")
+            tell("Nothing was changed.")
+            return
+    run.yes = run.yes_install = a.yes = True
+    TOTAL_STEPS = (5 if a.no_wait else 6) if action == "install" else 5
+    step("Get the OpenWrt build", "Download the installer and image, checked against the release's checksums.",
+         "Check this PC's internet connection; the AP has not been touched.")
+    itb, ubi, sums, tag = release_files(a, model)
+    tell("     %s, checked" % short_tag(tag))
+    check_ports(True, False)
+    step("Start the installer from memory", "U-Boot fetches it from this PC over TFTP; nothing is saved.",
+         "Allow UDP 69 through this PC's firewall.  Nothing was written.")
+    booted = serial_ramboot(con, run, model, itb, pc_ip, ap_ip)
+    step("Find the installer", "Its console says which address it took.",
+         "Nothing was written.  Turn the AP off and on to start Arista's firmware.")
+    with Heartbeat("Waiting for the installer to start"):
+        ip, board = serial_find_installer(con, ap_ip, mk=booted)
+        r = None
+        end = time.time() + 60
+        while time.time() < end and not r:
+            r = check_installer(ip, timeout=10)
+            if not r:
+                time.sleep(3)
+    if not r:
+        die("the installer is at %s but does not answer SSH from this PC." % ip,
+            hint="Check the AP's network cable is on this PC's network.  Nothing was written.")
+    ssh, board, root, got_mac = r
+    if model_key(board) != model or root not in RAM_ROOTS:
+        die("%s answers as %s with its root on %s, not the %s's RAM installer." % (ip, board, root, mdl["name"]),
+            hint="Nothing was written.")
+    card = {"model": model, "board": board, "host": ip, "mac": got_mac or mac, "via": "serial"}
+    run.installer = ssh
+    tell("     %s, at %s" % (board, ip))
+    step("Save this AP's own firmware", "Every partition is copied to this PC and checked against the AP's own read.",
+         "Nothing was written.  Keep the AP powered; run this again if it stops.")
+    outdir = a.backup_dir or os.path.join(BACKUPS, "%s-%s" % (model, card["mac"].replace(":", "")),
+                                          time.strftime("%Y%m%d-%H%M%S"))
+    serial_backup(ssh, card, outdir, env_text)
+    tell("     saved in %s" % outdir)
+    if action == "backup":
+        step("Restart the AP", "It starts its own firmware again; nothing on it was written.",
+             "Turn it off and on if it does not restart.")
+        try:
+            exec_t(ssh, "reboot", 10)
+        except Exception:
+            pass
+        tell("")
+        tell("Done.  This %s's own firmware is saved in" % mdl["name"])
+        tell("  %s" % outdir)
+        tell("and the AP is starting it again.  Nothing on the AP was written.")
+        report_writes(run)
+        tell("  Log:   %s" % log_path())
+        return
+    step("Install OpenWrt", "Send the image, let the installer check it, then write it.",
+         "The installer refuses rather than write a half-checked image.")
+    with Heartbeat("Installing"):
+        do_install(run, card, ip, ubi, sums)
+    finish_install(a, run, card, prefix, outdir, run.work)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Put OpenWrt on an Arista access point over the network -- or put the "
@@ -5330,6 +5918,12 @@ def main():
                     help="stable: accepted releases only; testing: the newest build, "
                          "pre-releases included (default: accepted, or testing where a "
                          "model has no accepted release yet)")
+    ap.add_argument("--serial", metavar="PORT",
+                    help="work through the AP's console cable on this port (COM5, /dev/ttyUSB0): "
+                         "for an AP whose firmware the network way in does not work on "
+                         "(Arista 22 and later).  The console steers; the data goes over Ethernet")
+    ap.add_argument("--model", help="with --serial: the AP's model (c360, w318, ...) where its "
+                                    "boot loader does not say")
     ap.add_argument("--verbose", "-v", action="store_true",
                     help="show every detail on screen, with the time (it is always in the log)")
     ap.add_argument("--list-releases", action="store_true",
@@ -5382,7 +5976,12 @@ def main():
         fetch_cmd(a)
         return
     interactive = sys.stdin.isatty() and not a.yes
-    if not a.host and not a.installer_at and not interactive:
+    if a.serial and (a.host or a.installer_at or a.restore or a.update or a.ramboot or a.verify_only):
+        m.die("--serial runs on its own: with --install, --backup-only or neither (a menu); "
+              "not with --host, --installer-at, --restore, --update, --ramboot or --verify-only")
+    if a.model and not a.serial:
+        m.die("--model is for --serial (over the network the AP says what it is)")
+    if not a.host and not a.installer_at and not a.serial and not interactive:
         m.die("give --host (the AP's address), or run this in a terminal and it will look for the AP")
     if a.restore and not a.host and not interactive:
         m.die("--restore needs --host too (the AP to write it to)")
@@ -5407,6 +6006,10 @@ def main():
                                                      for p, x in zip([""] + sys.argv, sys.argv)]))
     tell("OpenWrt for Arista access points -- network installer %s" % TOOL_VERSION)
     ensure_paramiko(interactive)
+
+    # ---- through the console cable ------------------------------------------
+    if a.serial:
+        return serial_main(a, run, interactive)
 
     # ---- already at a running RAM installer (console netboot, or resume) ----
     if a.installer_at:
