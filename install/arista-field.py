@@ -5350,9 +5350,11 @@ MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
            0x8010000: ("c260",), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
            0x8050c01: ("c460",)}
 OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
-# Saving the firmware over the console has run on a unit (a C-360, 2026-12-02);
-# installing that way has not, so it stays off until it has.
-SERIAL_INSTALL = False
+# Both have run on a unit through its console (a C-360, 2026-12-02): saving the
+# firmware in the morning, and in the evening a full install (backup, then build
+# 255 written, 1 env write, 1 flash write).  Kept as a switch so the install can
+# be turned off again on its own if a model shows a problem.
+SERIAL_INSTALL = True
 
 
 def ensure_pyserial(interactive):
@@ -5641,17 +5643,41 @@ def serial_ramboot(con, run, model, itb, pc_ip, ap_ip):
     return mk                      # the installer's own start is read from here on
 
 
-def console_sh(con, cmd, timeout=30):
+def console_quiet(con, secs=2.0, timeout=30):
+    """Wait until the console has said nothing for secs (or timeout)."""
+    end = time.time() + timeout
+    last = time.time()
+    while time.time() < end:
+        if con.poll():
+            last = time.time()
+        elif time.time() - last >= secs:
+            return True
+    return False
+
+
+def console_sh(con, cmd, timeout=30, tries=3):
     """A command at the RAM installer's console shell; its output.  The two
-    markers are printed, not typed: the typed line holds them split by quotes."""
-    n = 1000 + secrets.randbelow(9000)
-    a, b = "__A%d__" % n, "__B%d__" % n
-    line = 'echo "__A""%d__"; %s; echo "__B""%d__"' % (n, cmd, n)
-    mk = con.type_line(line, check_echo=False)
-    i, seg = con.wait_for([re.compile(re.escape(b) + r"\s*\r?\n")], timeout, mk)
-    if i is None:
-        return ""
-    return seg.split(a, 1)[-1].split(b, 1)[0].strip("\r\n")
+    markers are printed, not typed: the typed line holds them split by quotes.
+
+    Typed only once the console is quiet, after a Ctrl-C that clears whatever
+    is on the line.  A command typed while the kernel was still loading its
+    modules lost characters, left an open quote, and every command after it
+    went into the shell's continuation prompt and never ran (C360AP,
+    2026-12-02); so a command whose end marker does not show is typed again."""
+    for _attempt in range(tries):
+        console_quiet(con, 1.5, 20)
+        mk0 = con.mark()
+        con.write("\x03")
+        con.wait_for([LINUX_SHELL], 3, mk0)
+        n = 1000 + secrets.randbelow(9000)
+        a, b = "__A%d__" % n, "__B%d__" % n
+        line = 'echo "__A""%d__"; %s; echo "__B""%d__"' % (n, cmd, n)
+        mk = con.type_line(line, check_echo=False)
+        i, seg = con.wait_for([re.compile(re.escape(b) + r"\s*\r?\n")], timeout, mk)
+        if i is not None:
+            return seg.split(a, 1)[-1].split(b, 1)[0].strip("\r\n")
+        say("  the console did not run %r; clearing the line and typing it again" % cmd[:40])
+    return ""
 
 
 def serial_find_installer(con, ap_ip, timeout=300, mk=None):
@@ -5683,7 +5709,10 @@ def serial_find_installer(con, ap_ip, timeout=300, mk=None):
             time.sleep(3)
     if not ip:
         # No DHCP answer on that network: the address U-Boot used is given to it.
-        dev = "br-lan" if "br-lan" in console_sh(con, "ls /sys/class/net") else "eth0"
+        # The installer's LAN is the br-lan bridge; eth0 is only the switch's
+        # CPU port on the IPQ807x models and an address there goes nowhere.
+        nets = console_sh(con, "ls /sys/class/net").split()
+        dev = "br-lan" if "br-lan" in nets or not nets else ("lan" if "lan" in nets else nets[0])
         console_sh(con, "ip link set %s up; ip addr add %s/24 dev %s" % (dev, ap_ip, dev))
         ip = ap_ip
         say("  no DHCP answer; gave it %s on %s" % (ip, dev))

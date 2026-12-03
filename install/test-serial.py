@@ -50,7 +50,7 @@ class FakeAP:
 
     PROMPT = "IPQ807x# "
 
-    def __init__(self, env=C360_ENV, boots=("stop",), at_prompt=False, tftp_fail=0):
+    def __init__(self, env=C360_ENV, boots=("stop",), at_prompt=False, tftp_fail=0, garble=0):
         self.env = env
         self.boots = list(boots)
         self.state = "uboot" if at_prompt else "off"
@@ -61,6 +61,7 @@ class FakeAP:
         self.keys = ""
         self.reads = 0
         self.tftp_fail = tftp_fail
+        self.garble = garble          # shell lines that lose characters and leave an open quote
         self.sent_before_banner = ""
 
     # pyserial's side
@@ -104,7 +105,9 @@ class FakeAP:
     def _key(self, ch):
         if ch == "\x03":
             self.line = ""
-            self.out += "<INTERRUPT>\r\n" + (self.PROMPT if self.state == "uboot" else "root@OpenWrt:/# ")
+            if self.state == "linux-cont":
+                self.state = "linux"
+            self.out += "^C\r\n" + (self.PROMPT if self.state == "uboot" else "root@OpenWrt:/# ")
             return
         if ch != "\r":
             self.line += ch
@@ -117,7 +120,16 @@ class FakeAP:
         elif self.state == "linux-wait":
             self.state = "linux"
             self.out += "root@OpenWrt:/# "
+        elif self.state == "linux-cont":
+            self.typed_linux.append("(continued) " + line)
+            self.out += "> "                       # an open quote: nothing runs
         elif self.state == "linux":
+            if self.garble > 0 and line.startswith("echo"):
+                self.garble -= 1                   # characters lost under kernel messages
+                self.typed_linux.append("(garbled) " + line)
+                self.state = "linux-cont"
+                self.out += "> "
+                return
             self._linux(line)
 
     def _uboot(self, line):
@@ -184,6 +196,7 @@ def raising_die(msg, hint=None):
 
 quiet = dict(tell=lambda *a, **k: None, say=lambda *a, **k: None)
 af.time.sleep = lambda s: None          # nothing in here needs real waiting
+af.console_quiet = lambda con, secs=2.0, timeout=30: True     # the fake console is never noisy
 
 # ------------------------------------------------------------- the boot loader --
 
@@ -281,6 +294,19 @@ check("the installer's console gives its address and board", ip == "192.168.1.53
       (ip, board))
 check("  kernel messages are silenced before anything is read", fake.typed_linux
       and "dmesg -n 1" in fake.typed_linux[0], fake.typed_linux[:1])
+
+# The failure of 2026-12-02 (C360AP, build 255): the first command typed under a
+# burst of kernel messages lost characters, left an open quote, and every later
+# command went into the shell's continuation prompt and never ran.
+fake = FakeAP(at_prompt=True, garble=1)
+c = console(fake)
+run = af.Run()
+with patched(Tftp=NoTftp, **quiet):
+    booted = af.serial_ramboot(c, run, "c360", itb, "192.168.1.20", "192.168.1.230")
+    ip, board = af.serial_find_installer(c, "192.168.1.230", mk=booted)
+check("a garbled first line (open quote, continuation prompt) is cleared with Ctrl-C and typed again",
+      ip == "192.168.1.53" and board == "arista,c-360"
+      and any(t.startswith("(garbled)") for t in fake.typed_linux), (ip, board, fake.typed_linux[:4]))
 
 # -------------------------------------------------------------- the backup --
 
@@ -395,37 +421,41 @@ check("  the boot loader was never told to save", not any("saveenv" in t for t i
 check("  the backup is filed under the model and the installer's MAC",
       os.path.isdir(os.path.join(tmp, "backups", "c360-30862d000001")), os.listdir(os.path.join(tmp, "backups")))
 
+af.SERIAL_INSTALL = False
 fake = FakeAP()
 calls, text, died = whole_run(fake, Args(install=True, yes=True))
-check("--serial --install is refused while installing over the console is off; the AP is reset",
+af.SERIAL_INSTALL = True
+check("with the switch off: --serial --install is refused; the AP is reset",
       died and not any(isinstance(c, tuple) for c in calls) and "check_ports" not in calls
       and fake.typed_uboot[-1:] == ["reset"] and "not available yet" in text, (calls, text[-300:]))
 
-af.SERIAL_INSTALL = True
 fake = FakeAP()
 calls, text, died = whole_run(fake, Args(install=True, yes=True))
-af.SERIAL_INSTALL = False
 inst = [c for c in calls if isinstance(c, tuple)]
-check("with it on: --serial --install --yes: the backup first, then the install, then the wait",
+check("--serial --install --yes: the backup first, then the install, then the wait",
       not died and [c[0] for c in inst] == ["do_install", "finish"] and inst[0][1] == "192.168.1.53"
       and inst[1][1] and os.path.exists(os.path.join(inst[1][1], "manifest.json")), (calls, text[-400:]))
 
 fake = FakeAP()
-calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2"])
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["3"])
 check("the menu's 'nothing': the boot loader is told to reset, nothing else",
       not died and fake.typed_uboot[-1:] == ["reset"] and "Nothing was changed" in text
       and "check_ports" not in calls, (fake.typed_uboot, text[-300:]))
 
 fake = FakeAP()
-calls, text, died = whole_run(fake, Args(), interactive=True, answers=["1", "n"])
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2", "n"])
 check("answering no at 'Go ahead?': nothing fetched, the AP is reset to its firmware",
       not died and "check_ports" not in calls and fake.typed_uboot[-1:] == ["reset"], (calls, fake.typed_uboot))
 
 fake = FakeAP()
-out_buf = io.StringIO()
-with contextlib.redirect_stdout(out_buf):
-    calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2"])
-check("the menu offers no install while it is off", "Install OpenWrt" not in text
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["3"])
+check("the menu offers install, save and nothing", "Install OpenWrt" in text
+      and "Only save this AP's own firmware" in text, text[-400:])
+af.SERIAL_INSTALL = False
+fake = FakeAP()
+calls, text, died = whole_run(fake, Args(), interactive=True, answers=["2"])
+af.SERIAL_INSTALL = True
+check("  and with the switch off, no install in it", "Install OpenWrt" not in text
       and "Only save this AP's own firmware" in text, text[-400:])
 
 print()

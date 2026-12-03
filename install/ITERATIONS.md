@@ -201,6 +201,7 @@ on the first attempt, in 7 minutes. `test-c130.py` holds its path in place.
 | 83 | the run asks which build: `stable`, `latest` or a build number | asked for on 2026-11-28: a specific build (such as 208), stable, or latest. Only builds that carry the AP's model are offered; Enter takes what an unattended run takes; `--tag`, `--channel` and `--yes` skip it. Every model is asked, even one with a single build (the C-460 too). 3f0370b |
 | 84 | `--serial PORT`: the AP's firmware saved through its console cable (backup only) | the network way in does not work on Arista 22.x (a user downgraded to 18 to install; B242). The console only steers: the stop string once a boot banner shows, the model from U-Boot's `machid`, the release's installer started over TFTP with setenv/tftpboot/bootm (no saveenv), its address read from its console; the data goes over Ethernet (115200 baud is ~11 KB/s). Installing this way is off (`SERIAL_INSTALL`) until it has run on a unit. fd6b24d |
 | 85 | the WatchGuard AP420 is taken as a C-130 | a forum user's AP420 on 13.0.2 stopped the run (B241): two-letter model name, WatchGuard's MAC block, "Device MAC :". 5add65a |
+| 86 | installing through the console is on; a command typed at the installer's console is cleared and checked | asked for 2026-12-02 ("saving the firmware and installing openwrt"). The first full run found a fault: a command typed while the kernel was still loading modules lost characters, left an open quote, and every later command went into the shell's continuation prompt and never ran (no address read, nothing written). Each console command is now typed once the console is quiet, after a Ctrl-C that clears the line, and typed again if its end marker does not show. Then the install ran end to end on a C-360 |
 
 Read on that unit before the install, because the kept slot depends on it:
 Arista 13.x can rewrite the *other* slot by itself, from its management
@@ -287,6 +288,8 @@ network gets into that copy of Arista.
   button did.)
 
 - **C-360 through its console (`--serial --backup-only`), 2026-12-02:** U-Boot stopped by the stop string, `machid` 8010008 read as the C-360, release 239's installer started over TFTP with nothing saved, its address read from its console, 28 partitions copied (the whole 32 MiB NOR and 1 GiB NAND) each matching the AP's own md5, then back on its own system. Nothing written.
+
+- **C-360 installed through its console (`--serial --install`), 2026-12-02 evening:** the backup (28 partitions), the installer's own checks and its write of build 255 (one boot-loader write, `bootcmd` and `pri`, one NAND slot 0 write), then OpenWrt found again by its MAC. The boot command came out as it was before.
 
 ## Deliberate design points (do not "simplify" these away)
 

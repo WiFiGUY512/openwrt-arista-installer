@@ -162,27 +162,30 @@ installer's way in may not work; 18.x and older are fine. Two ways around it:
 
 - **Downgrade the AP to Arista 18.x first**, then run the installer as usual.
   A user with an AP on 22 has installed this way.
-- **Use the console cable**, which works whatever firmware the AP runs. Today
-  it saves the AP's own firmware; installing OpenWrt through it is coming.
+- **Use the console cable**, which works whatever firmware the AP runs: the
+  tool saves the AP's own firmware and installs OpenWrt through it.
 
-To save an AP's firmware through its console cable:
+Through the console cable:
 
 ```sh
-python arista-field.py --serial COM5 --backup-only          # Windows
-python arista-field.py --serial /dev/ttyUSB0 --backup-only  # Linux
+python arista-field.py --serial COM5                  # Windows: asks install or save
+python arista-field.py --serial /dev/ttyUSB0          # Linux
+python arista-field.py --serial COM5 --backup-only    # only save the AP's firmware
 ```
 
 It needs a console cable from the AP's console port to the PC, the AP's
 network port on the same network as the PC, and the `pyserial` library (the
 tool offers to install it). Turn the AP off and on when it asks. It stops the
-boot loader, starts the installer from memory over the network, copies the
-AP's whole flash to this PC and checks every part of it, then restarts the AP
-on its own firmware. Nothing on the AP is written, and nothing is saved in its
-boot loader. The copy goes in the same `backups` folder as a network install's.
+boot loader, starts the installer from memory over the network (nothing is
+saved in the boot loader for that), copies the AP's whole flash to this PC and
+checks every part of it. Then it either installs OpenWrt as the network install
+does, or, with `--backup-only`, restarts the AP on its own firmware with
+nothing written. The copy goes in the same `backups` folder as a network
+install's. The console only steers; the images and the copy go over Ethernet,
+so the AP's network port must be on this PC's network too.
 
-Installing OpenWrt through the console is not available yet. The one-line
-commands above leave `arista-field.py` in the `arista-openwrt` folder in your
-home folder; run it from there.
+The one-line commands above leave `arista-field.py` in the `arista-openwrt`
+folder in your home folder; run it from there.
 
 ## Running it directly
 
