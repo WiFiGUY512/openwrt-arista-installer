@@ -5950,6 +5950,8 @@ def serial_main(a, run, interactive):
         tell("Done.  This %s's own firmware is saved in" % mdl["name"])
         tell("  %s" % outdir)
         tell("and the AP is starting it again.  Nothing on the AP was written.")
+        tell("To share only Arista's firmware from it (no settings or keys), for looking into:")
+        tell("  python arista-field.py --extract-firmware \"%s\"" % outdir)
         report_writes(run)
         tell("  Log:   %s" % log_path())
         return
@@ -5958,6 +5960,279 @@ def serial_main(a, run, interactive):
     with Heartbeat("Installing"):
         do_install(run, card, ip, ubi, sums)
     finish_install(a, run, card, prefix, outdir, run.work)
+
+
+# ---- a firmware-only copy of a backup, to share -------------------------------------
+# A backup holds the AP's whole flash, and with it the owner's settings: Wi-Fi
+# passphrases, the device certificate and cloud keys (CONFIG, DEVCERT, UCONFIG,
+# the rootfs_data overlays), its MACs and radio calibration (ART, the boot
+# loader's environment).  What is safe to share is Arista's firmware itself:
+# each slot's kernel and its read-only system.  --extract-firmware keeps only
+# those, chosen by what the bytes are, not by name alone:
+#   - a kernel partition (HLOS, HLOS_1, HLOS1, the C-200's HL_backup0/1):
+#     a kernel holds no settings; kept unless erased or this project's OpenWrt;
+#   - in a slot partition (rootfs, rootfs_1, rootfs2, opt, opt2), a squashfs
+#     (read-only), a kernel image, or a UBI static volume (written only by an
+#     image upgrade, e.g. rootfs_sig).  A squashfs is cut to its own length.
+# Writable volumes (UBIFS: rootfs_data, the C-130's opt) and every other
+# partition stay behind.  Last, every kept file is searched for the unit's
+# MACs, and one that has them is left out too.
+
+FW_KERNEL_PART = re.compile(r"(?i)^(0:)?(hlos(_?1)?|hl_backup[01])$")
+FW_SLOT_PART = re.compile(r"(?i)^(rootfs(_1|2)?|opt2?)$")
+UBI_LAYOUT_VOL = 0x7FFFEFFF
+
+
+def _fw_kind(head):
+    """What a block of bytes starts with: squashfs, kernel, ubifs, ubi, erased, or None."""
+    if head[:4] == b"hsqs":
+        return "squashfs"
+    if head[:4] in (b"\xd0\x0d\xfe\xed", b"\x27\x05\x19\x56", b"\x7fELF") or \
+            b"\xd0\x0d\xfe\xed" in head[:0x100]:     # a FIT, a uImage, an ELF, or a FIT behind a signing header
+        return "kernel"
+    if head[:4] == b"\x31\x18\x10\x06":
+        return "ubifs"
+    if head[:4] == b"UBI#":
+        return "ubi"
+    if not head.strip(b"\xff").strip(b"\x00"):
+        return "erased"
+    return None
+
+
+def _kernel_linux(data):
+    """The Linux version a kernel image names in its header ('4.4', '6.18.60'), or ''."""
+    hit = re.search(rb"Linux-(?:Linux-)?(\d+\.\d+(?:\.\d+)?)", data[:0x10000])
+    return hit.group(1).decode() if hit else ""
+
+
+def _is_this_port(data):
+    """This project's OpenWrt: Linux 6 or later.  Arista's own kernels (also built
+    with OpenWrt's tools, so 'OpenWrt' in the header says nothing) are 3.14 to 5.4."""
+    v = _kernel_linux(data)
+    return bool(v) and int(v.split(".")[0]) >= 6
+
+
+def _squashfs_len(data):
+    return struct.unpack("<Q", data[40:48])[0] if data[:4] == b"hsqs" and len(data) >= 48 else len(data)
+
+
+def ubi_volumes(data):
+    """The volumes of a raw UBI image: [{'id', 'name', 'static', 'data'}], newest copy
+    of each LEB, unmapped LEBs as 0xff.  Raises ValueError if it is not UBI."""
+    if data[:4] != b"UBI#":
+        raise ValueError("not UBI")
+    vid_off, data_off = struct.unpack(">II", data[16:24])
+    peb = next((s for s in (0x20000, 0x40000, 0x80000, 0x10000, 0x100000)
+                if data[s:s + 4] == b"UBI#"), None)
+    if not peb:
+        raise ValueError("no second UBI erase block")
+    leb = peb - data_off
+    vols = {}
+    for b in range(0, len(data) - peb + 1, peb):
+        v = b + vid_off
+        if data[b:b + 4] != b"UBI#" or data[v:v + 4] != b"UBI!":
+            continue
+        vol_type = data[v + 5]
+        vol_id, lnum = struct.unpack(">II", data[v + 8:v + 16])
+        size = struct.unpack(">I", data[v + 20:v + 24])[0]
+        sqnum = struct.unpack(">Q", data[v + 40:v + 48])[0]
+        old = vols.setdefault(vol_id, {}).get(lnum)
+        if old is None or old[0] < sqnum:
+            vols[vol_id][lnum] = (sqnum, b + data_off, vol_type, size)
+    names = {}
+    if UBI_LAYOUT_VOL in vols and 0 in vols[UBI_LAYOUT_VOL]:
+        off = vols[UBI_LAYOUT_VOL][0][1]
+        for r in range(128):
+            rec = data[off + r * 172:off + (r + 1) * 172]
+            if len(rec) == 172 and struct.unpack(">I", rec[0:4])[0]:
+                nl = struct.unpack(">H", rec[14:16])[0]
+                names[r] = rec[16:16 + min(nl, 127)].decode("ascii", "replace")
+    out = []
+    for vid in sorted(v for v in vols if v != UBI_LAYOUT_VOL):
+        lebs = vols[vid]
+        static = any(x[2] == 2 for x in lebs.values())
+        parts = []
+        for n in range(max(lebs) + 1):
+            x = lebs.get(n)
+            if x is None:
+                parts.append(b"\xff" * leb)
+            else:
+                parts.append(data[x[1]:x[1] + (x[3] if static else leb)])
+        out.append({"id": vid, "name": names.get(vid, "vol%d" % vid), "static": static,
+                    "data": b"".join(parts)})
+    return out
+
+
+def _slot_of(name):
+    """0 or 1: which slot a partition or volume belongs to (rootfs_1, rootfs2, HLOS_1, HLOS1, opt2 = 1)."""
+    n = name.lower().split(":")[-1]
+    return 1 if re.search(r"(_1|[a-z]1|2)$", n) and n != "hl_backup0" else 0
+
+
+def _unit_marks(manifest, backup_dir):
+    """The unit's MACs, in the forms a file might carry them."""
+    macs = set()
+    if manifest.get("mac"):
+        macs.add(manifest["mac"])
+    try:
+        with open(os.path.join(backup_dir, "u-boot-env.txt"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if re.fullmatch(r"eth\d*addr", k):
+                    macs.add(v)
+    except OSError:
+        pass
+    marks = []
+    for mac in macs:
+        h = re.sub(r"[^0-9a-fA-F]", "", mac).lower()
+        if len(h) != 12 or h in ("000000000000", "ffffffffffff"):
+            continue
+        colon = ":".join(h[i:i + 2] for i in range(0, 12, 2))
+        for s in (h, colon, colon.replace(":", "-")):
+            marks += [s.encode(), s.upper().encode()]
+        marks.append(bytes.fromhex(h))
+    return marks
+
+
+def extract_firmware(backup_dir, out_path=None):
+    """Write a zip of the firmware in backup_dir (see above); returns (path, kept, left_out)."""
+    import zipfile
+    man_path = os.path.join(backup_dir, "manifest.json")
+    if not os.path.exists(man_path):
+        die("%s is not one of this tool's backups (it has no manifest.json)." % backup_dir)
+    with open(man_path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    model = manifest.get("model") or "unknown"
+    version = manifest.get("version") if manifest.get("version") not in (None, "", "?") else ""
+    marks = _unit_marks(manifest, backup_dir)
+    kept, left = [], []
+    kernels_ours = {}                 # slot -> True when that slot's kernel is this port's OpenWrt
+
+    def read(p):
+        src = os.path.join(backup_dir, p["file"])
+        with (gzip.open(src, "rb") if src.endswith(".gz") else open(src, "rb")) as f:
+            return f.read()
+
+    def keep(name, data, kind, part, slot):
+        for mk in marks:
+            if mk in data:
+                left.append((name, "it has this unit's MAC in it"))
+                return
+        ext = {"squashfs": ".squashfs", "kernel": ".bin", "static": ".bin"}[kind]
+        kept.append({"file": re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ext, "from": part, "slot": slot,
+                     "kind": kind, "data": data, "linux": _kernel_linux(data) if kind == "kernel" else ""})
+
+    parts = manifest.get("partitions", [])
+    order = sorted(parts, key=lambda p: 0 if FW_KERNEL_PART.match(p["name"]) else 1)   # kernels first
+    for p in order:
+        name = p["name"]
+        if not (FW_KERNEL_PART.match(name) or FW_SLOT_PART.match(name)):
+            left.append((name, "not firmware (settings, keys, calibration or boot loader)"))
+            continue
+        tell("     reading %s" % name)
+        data = read(p)
+        slot = _slot_of(name)
+        kind = _fw_kind(data[:0x1000])
+        if FW_KERNEL_PART.match(name):
+            if kind in ("erased", None):
+                left.append((name, "empty" if kind == "erased" else "not a kernel image"))
+            elif _is_this_port(data):
+                kernels_ours[slot] = True
+                left.append((name, "this project's OpenWrt, not Arista's"))
+            else:
+                keep(name, data.rstrip(b"\xff").rstrip(b"\x00"), "kernel", name, slot)
+            continue
+        if kind == "squashfs":
+            if kernels_ours.get(slot):
+                left.append((name, "this project's OpenWrt (its slot's kernel is)"))
+            else:
+                keep(name, data[:_squashfs_len(data)], "squashfs", name, slot)
+            continue
+        if kind != "ubi":
+            left.append((name, {"ubifs": "writable (may hold settings)", "erased": "empty"}.get(
+                kind, "not a firmware image")))
+            continue
+        try:
+            vols = ubi_volumes(data)
+        except ValueError as e:
+            left.append((name, "unreadable UBI (%s)" % e))
+            continue
+        vnames = {v["name"] for v in vols}
+        if {"kernel", "rootfs"} <= vnames:             # OpenWrt's own volume names, not Arista's
+            left.append((name, "this project's OpenWrt (kernel + rootfs volumes)"))
+            continue
+        for v in vols:
+            label = "%s.%s" % (name, v["name"])
+            vk = _fw_kind(v["data"][:0x1000])
+            if vk == "squashfs":
+                keep(label, v["data"][:_squashfs_len(v["data"])], "squashfs", name, slot)
+            elif v["static"] and vk not in ("ubifs", "erased"):
+                keep(label, v["data"], "static", name, slot)
+            elif vk == "kernel" and not _is_this_port(v["data"]):
+                keep(label, v["data"].rstrip(b"\xff").rstrip(b"\x00"), "kernel", name, slot)
+            else:
+                left.append((label, "writable (may hold settings)" if vk == "ubifs" else
+                             "empty" if vk == "erased" else "not a firmware image"))
+    if not kept:
+        die("%s has none of Arista's firmware to share (nothing left after taking out the settings)."
+            % backup_dir)
+    if not out_path:
+        out_path = os.path.join(backup_dir, "arista-%s-%sfirmware.zip"
+                                % (model, (re.sub(r"[^A-Za-z0-9.-]", "_", version) + "-") if version else ""))
+    lines = ["Arista firmware from one %s, for looking into: its kernels and read-only systems."
+             % (MODELS.get(model, {}).get("name") or model),
+             "Made by arista-field.py --extract-firmware %s." % TOOL_VERSION,
+             "Running firmware when saved: %s" % (version or "not recorded (saved through the console)"),
+             "",
+             "Arista's firmware: share it privately with the people looking into it; do not post it.",
+             "",
+             "Kept:"]
+    sums = []
+    for k in kept:
+        k["sha256"] = hashlib.sha256(k["data"]).hexdigest()
+        sums.append("%s  %s" % (k["sha256"], k["file"]))
+        lines.append("  %-34s slot %d  %-8s %10d bytes%s" % (k["file"], k["slot"], k["kind"], len(k["data"]),
+                                                         ("  Linux " + k["linux"]) if k["linux"] else ""))
+    lines += ["", "Left out (nothing from these is in this file):"]
+    lines += ["  %-34s %s" % (n, why) for n, why in left]
+    tmp = out_path + ".part"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for k in kept:
+            z.writestr(k["file"], k["data"])
+        z.writestr("FIRMWARE.txt", "\n".join(lines) + "\n")
+        z.writestr("SHA256SUMS", "\n".join(sums) + "\n")
+    os.replace(tmp, out_path)
+    return out_path, [{x: k[x] for x in k if x != "data"} for k in kept], left
+
+
+def _newest_backup():
+    """The newest backup folder under BACKUPS (by its manifest's time, else the folder's)."""
+    best = None
+    for root, dirs, files in os.walk(BACKUPS):
+        if "manifest.json" in files:
+            t = os.path.getmtime(os.path.join(root, "manifest.json"))
+            if best is None or t > best[0]:
+                best = (t, root)
+    return best[1] if best else None
+
+
+def extract_cmd(a):
+    d = a.extract_firmware if a.extract_firmware != "newest" else _newest_backup()
+    if not d:
+        die("no backups in %s; give the folder: --extract-firmware PATH" % BACKUPS)
+    d = os.path.abspath(d)
+    tell("Taking Arista's firmware out of %s" % d)
+    tell("(kernels and read-only systems only; settings, keys and calibration stay here)")
+    path, kept, left = extract_firmware(d)
+    tell("")
+    for k in kept:
+        tell("  kept  %-34s %s" % (k["file"], k["kind"]))
+    for n, why in left:
+        say("  left  %-34s %s" % (n, why))
+    tell("  left out %d other partitions or volumes (FIRMWARE.txt in the zip lists them)" % len(left))
+    tell("")
+    tell("Done: %s" % path)
+    tell("Share it privately with whoever is looking into it; it is Arista's firmware, so do not post it.")
 
 
 def main():
@@ -6010,6 +6285,9 @@ def main():
                          "whose RAM installer starts by kexec (default: kexec/<model> next "
                          "to this tool, else fetched from the repository)")
     ap.add_argument("--restore", metavar="DIR", help="put an AP's saved firmware back")
+    ap.add_argument("--extract-firmware", metavar="DIR", nargs="?", const="newest",
+                    help="make a zip of only Arista's firmware (kernels and read-only systems) from a "
+                         "backup, to share for analysis; no settings, keys or MACs (default: the newest backup)")
     ap.add_argument("--installer-at", metavar="IP",
                     help="the RAM installer is already running at this address "
                          "(resume after an interruption)")
@@ -6035,6 +6313,9 @@ def main():
         return
     if a.fetch:
         fetch_cmd(a)
+        return
+    if a.extract_firmware:
+        extract_cmd(a)
         return
     interactive = sys.stdin.isatty() and not a.yes
     if a.serial and (a.host or a.installer_at or a.restore or a.update or a.ramboot or a.verify_only):
@@ -6423,6 +6704,8 @@ def main():
                 tell("")
                 tell("Done.  This AP's firmware is saved; nothing on the AP was changed.")
                 tell("It restarts now, as Arista's firmware does when this kind of session ends.")
+                tell("To share only Arista's firmware from it (no settings or keys), for looking into:")
+                tell("  python arista-field.py --extract-firmware \"%s\"" % backup_dir)
                 tell("Log: %s" % log_path())
                 return
     else:

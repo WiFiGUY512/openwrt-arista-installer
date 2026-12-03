@@ -187,6 +187,28 @@ so the AP's network port must be on this PC's network too.
 The one-line commands above leave `arista-field.py` in the `arista-openwrt`
 folder in your home folder; run it from there.
 
+## Sharing an AP's firmware so we can look into it
+
+If the installer can't get into your AP (Arista 22, or another version it
+doesn't know yet), its firmware tells us how to get in. Save it (`--backup-only`,
+through the network or the console cable), then make a copy that holds only
+Arista's firmware:
+
+```sh
+python arista-field.py --extract-firmware                  # the newest backup
+python arista-field.py --extract-firmware backups/c360-<mac>/<date>
+```
+
+That writes `arista-<model>-<version>-firmware.zip` in the backup's folder. It
+holds each slot's kernel and read-only system and nothing else: no settings,
+Wi-Fi passphrases, certificates or keys, radio calibration or boot loader
+settings. Every file in it is checked for the AP's MAC addresses, and one that
+has them is left out. `FIRMWARE.txt` in the zip lists what was kept and what was
+left out. The backup itself is not changed.
+
+It is Arista's firmware, so don't attach it to a public issue: say in your
+issue that you have one and we'll arrange a private way to send it.
+
 ## Running it directly
 
 The one-line commands above download `arista-field.py` into
@@ -200,6 +222,7 @@ python arista-field.py --host 192.168.1.50 --install --yes   # no questions
 python arista-field.py --host 192.168.1.51 --update          # an AP already on OpenWrt
 python arista-field.py --host 192.168.1.51 --restore backups/c260-<mac>/<date>
 python arista-field.py --list-releases               # what each release carries
+python arista-field.py --extract-firmware            # Arista's firmware only, to share
 python arista-field.py --verbose ...                 # every detail on screen
 ```
 
