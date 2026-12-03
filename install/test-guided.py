@@ -72,6 +72,17 @@ check("device info: a WatchGuard AP420 on 13.0.2 (two-letter model, 'Device MAC'
       i == {"name": "AP420", "firmware": "13.0.2-28.902", "mac": "00:01:21:00:00:08"}, i)
 check("  the AP420 is taken as a C-130, and WatchGuard's MAC block is one the tool looks for",
       af.MODEL_ALIASES.get(af.model_key(i["name"]), ("",))[0] == "c130" and "00:01:21" in af.AP_OUIS)
+# What the AP420 answered at the "Connect to the AP and check it" step (forum, 12-02),
+# where the run stopped once more: that check had its own model lookup (B244).
+STEVE = ("version\r\nInvalid command\r\nType 'help' to list available commands in the AP CLI.\r\n"
+         "[config]$ \r\nshow device info\r\n" + AP420 + "[config]$ ")
+check("the connect step's lookup takes the AP420 as a C-130 too (one lookup everywhere)",
+      af.known_model(STEVE) == "c130" and af.known_model("version\r\nInvalid command\r\n") is None)
+check("  and still reads every Arista model its old way",
+      all(af.known_model("Device Model   : %s  \r\n" % d["name"]) == k for k, d in af.MODELS.items())
+      and af.known_model("The device model is C-260.") == "c260")
+check("  the C-130's way in falls back to the upgrade wizard if a build has no radartool",
+      af.MODELS["c130"]["root_order"] == ("radartool", "upgrade"))
 
 check("build number and short tag", af.build_num(T % "157-g0500cfe") == 157
       and af.short_tag(T % "157-g0500cfe") == "build 157" and af.build_num("v2026.10.17.1") is None)

@@ -1168,7 +1168,10 @@ MODELS = {
         "need_nor": ("0:HLOS1", "0:hlos1"),
         "need_env": ("bootcmd", "ba0", "ba1", "ubootscript"),
         "nor_total": 0x1F90000,
-        "root_order": ("radartool",),
+        # radartool on Arista 13.0.2; the upgrade wizard is only a fallback, for a
+        # build whose CLI lacks it (a WatchGuard AP420 on 13.0.2-28.902 lists
+        # 'bangradar', but its whole command list has not been seen).
+        "root_order": ("radartool", "upgrade"),
         # U-Boot 2012.07 (a 2022 build): the image is fetched to 0x44000000 and
         # started with a bare bootm (its FIT's default configuration), fdt_high
         # left alone.  The boot loader unpacks the kernel to 0x42208000 itself, so
@@ -1932,16 +1935,15 @@ def _connect_once(host, user=None, password=None):
     # Firmware 8.7 has neither: its command is 'get version' (a W-118 on
     # 8.7.1-03.2, 2026-11-15), with the same "Device Build: [X]" line as 11.x.
     for other in ("show device info", "get version"):
-        if any(d["name"] in text for d in MODELS.values()):
+        if known_model(text):
             break
         mk2 = pty.mark()
         pty.send(other)
         time.sleep(3)
         text += "\n" + pty.since(mk2)
-    model = None
-    for key, d in MODELS.items():
-        if d["name"] in text:
-            model = key
+    # One lookup for every place that reads the model (B244: this check once had
+    # its own, and a WatchGuard AP420 passed discovery and then stopped here).
+    model = known_model(text)
     if not model:
         m.die("the AP does not say which model it is:\n%s" % text.strip()[-500:])
     if not field_install(model):
@@ -1957,7 +1959,9 @@ def _connect_once(host, user=None, password=None):
             fw = mm.group(1).strip()
             break
     fw = fw or parse_device_info(text)["firmware"]
-    m.say("  This AP is an Arista %s, firmware %s." % (MODELS[model]["name"], fw or "?"))
+    alias = MODEL_ALIASES.get(model_key(parse_device_info(text)["name"] or ""))
+    m.say("  This AP is %s, firmware %s." % ("a %s (a %s)" % (alias[1], MODELS[model]["name"]) if alias
+                                            else "an Arista " + MODELS[model]["name"], fw or "?"))
     # Arista's failure detector puts an AP into failsafe after >5 warm boots in
     # 30 min (a C-460 test series did, 2026-11-13): it resets the AP config to
     # factory defaults, and the CLI then refuses radartool's shell.  Older builds
@@ -4578,6 +4582,23 @@ def port_board(board):
     """Whether a board name is one of this port's: arista,<model>, or the
     community name the C-130's device keeps (mojo,c-130)."""
     return (board or "").startswith(("arista,", "mojo,"))
+
+
+def known_model(text):
+    """The MODELS key an AP's own description names, other brands' names
+    included (MODEL_ALIASES), or None.  The 'Device model' line is read first;
+    a model name anywhere in the text is the fallback (11.x's 'version')."""
+    name = parse_device_info(text or "")["name"]
+    if name:
+        key = model_key(name)
+        key = MODEL_ALIASES.get(key, (key,))[0]
+        if key in MODELS:
+            return key
+    found = None
+    for key, d in MODELS.items():
+        if d["name"] in (text or ""):
+            found = key
+    return found
 
 
 def model_key(name):

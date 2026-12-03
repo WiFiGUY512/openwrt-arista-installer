@@ -128,7 +128,9 @@ check("the boot command tries OpenWrt, then Arista; pri is set to the kept slot"
       ie["bootcmd"] == "run owrt_boot; run arista_boot" and ie["pri"] == "1")
 check("it is installed by this tool, by sysupgrade, from the sysupgrade image",
       af.field_install("c130") and not M.get("no_image") and M["image"] == "sysupgrade"
-      and M["root_order"] == ("radartool",))
+      and M["root_order"][0] == "radartool")
+check("  radartool first (13.0.2); the upgrade wizard only as a fallback (a WatchGuard AP420 build)",
+      M["root_order"] == ("radartool", "upgrade"))
 
 
 # --- back to Arista ----------------------------------------------------------------
