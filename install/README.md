@@ -90,6 +90,7 @@ page or with `sysupgrade`, or run this tool again and it offers the update.
 | W-318 | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
 | C-200 | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |
 | C-130 | installed on a unit (Arista 13.0.2); Arista's copy in the second slot is kept and was seen to start; switching back with the tool has not been run on one yet |
+| WatchGuard AP420 | the C-130 under WatchGuard's name; installed by a user (Arista 13.0.2-28.902), the tool treating it as a C-130 |
 | O-105 | installed and switched back to Arista on a unit (Arista 8.8.2, build 226); Arista's copy in the second slot is kept |
 
 Every model installs over the network. An AP of any of these models that

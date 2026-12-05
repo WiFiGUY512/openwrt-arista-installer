@@ -1671,7 +1671,6 @@ def _try_radartool(pty, host, payload):
     pty.send("id")
     if not pty.wait(r"uid=0", 10, mark=mk2):
         return False
-    say("  root shell via radartool.")
     return True
 
 
@@ -3681,8 +3680,13 @@ def do_install_emmc(run, card, ip, image, _sums):
     with Heartbeat("sysupgrade", 20):
         out, _ = m.ssh_exec(con, "sysupgrade -n %s 2>&1" % remote, 600)
     for line in out.splitlines():
-        if line.strip():
-            m.say("    " + line.rstrip())
+        if not line.strip():
+            continue
+        if "ubus call system sysupgrade" in line and "Connection failed" in line:
+            # procd hands over to stage 2 and drops ubus: every sysupgrade over SSH says this
+            m.say("    (sysupgrade's own session closed as it took over: expected)")
+            continue
+        m.say("    " + line.rstrip())
     m.say("  sysupgrade is writing the image and will reboot the AP into OpenWrt.")
 
 
@@ -6739,7 +6743,8 @@ def main():
              "The installer refuses rather than write a half-checked image, and this AP\nstill boots its own firmware.")
         with Heartbeat("Installing"):
             do_install(run, card, ip, ubi, sums)
-        tell("     written and checked")
+        tell("     image checked; sysupgrade is writing it" if MODELS[card["model"]].get("image") == "sysupgrade"
+             else "     written and checked")
         finish_install(a, run, card, prefix, backup_dir, work)
         return
 

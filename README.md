@@ -48,7 +48,7 @@ will see, what it needs, and what to do if it stops.
 | qualcommax / ipq60xx | C-200, W-318 |
 | qualcommbe / ipq95xx | C-460 |
 | ipq40xx | O-105, W-118 |
-| ipq806x | C-130 |
+| ipq806x | C-130 (and the WatchGuard AP420, the same AP under WatchGuard's name) |
 
 [STATUS.md](STATUS.md) has the build, install proof and upstream progress for
 each model.
