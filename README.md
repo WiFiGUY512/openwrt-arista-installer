@@ -33,11 +33,12 @@ stable one), asks you to confirm, and runs to the end. Every model below
 installs this way. **[install/README.md](install/README.md)** shows what you
 will see, what it needs, and what to do if it stops.
 
-> **Arista firmware 22 and later:** the network installer may not get into an
-> AP running Arista 22.x (the C-360 and W-318 can). Downgrading the AP to
-> Arista 18.x first makes it work; a user has installed that way. The console
-> cable is always an option: through it the tool saves the AP's own firmware
-> and installs OpenWrt, whatever version the AP runs. See
+> **Arista firmware 22 and later:** Arista 22 closed the network installer's
+> way in, and on APs with secure boot its new boot loader starts only firmware
+> Arista signed, so OpenWrt cannot start there, not even through the console
+> cable. Downgrading the AP to Arista 20 or older first (a user went to 18)
+> makes it work. With a console cable the tool can also start the older Arista
+> firmware still in the AP's other slot. See
 > [install/README.md](install/README.md#arista-firmware-22-and-later).
 
 ## Models

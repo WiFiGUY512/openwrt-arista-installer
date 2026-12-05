@@ -458,6 +458,207 @@ af.SERIAL_INSTALL = True
 check("  and with the switch off, no install in it", "Install OpenWrt" not in text
       and "Only save this AP's own firmware" in text, text[-400:])
 
+# ------------------------------------------------ Arista 22's boot loader (B242) --
+# Read on a secure-boot AP that went 19.0.0 -> 22.3.1F (2026-12-05): with it on,
+# bootm of anything unsigned prints the refusal and resets.  The firmware it ran
+# before is still in the other slot; Arista's switch_pri_and_reset starts it.
+
+check("arista_major reads 22.3.1F-20, [11.0.0-36.19] and 13.0.2-28.902",
+      af.arista_major("22.3.1F-20") == 22 and af.arista_major("[11.0.0-36.19]") == 11
+      and af.arista_major("13.0.2-28.902") == 13 and af.arista_major(None) is None
+      and af.arista_major("?") is None)
+check("md.b output is read as bytes, not its text column",
+      af._md_bytes("44000000: 17 00 00 00 03 00 00 00 de ad be ef 00 00 00 00    ................\n"
+                   "44000010: d0 0d fe ed 00 3e aa d8 00 00 00 38 00 3e a7 1c    de ad be ef  \n")
+      == bytes.fromhex("1700000003000000deadbeef00000000d00dfeed003eaad8000000380" "03ea71c"))
+check("iminfo's 'Created:' is read as a time",
+      str(af._fit_created("   FIT description: ARM64 OpenWrt FIT\n   Created:         2025-11-17   5:13:30 UTC\n"))
+      == "2025-11-17 05:13:30" and af._fit_created("no FIT here") is None)
+SMEM = ("No.: Name             Attributes            Start             Size\r\n"
+        "  0: 0:SBL1           0x0000ffff              0x0          0xc0000\r\n\r\n"
+        " 18: 0:HLOS           0x0000ffff         0x7a0000         0x800000\r\n\r\n"
+        " 19: 0:HLOS_1         0x0000ffff         0xfa0000         0x800000\r\n")
+check("smeminfo is read into names, starts and sizes",
+      af._uboot_parts(SMEM) == {"0:sbl1": (0, 0xc0000), "0:hlos": (0x7a0000, 0x800000),
+                                "0:hlos_1": (0xfa0000, 0x800000)})
+
+C360_22_ENV = ("bootcmd=run ubootscript\nethaddr=0:3:7f:0:0:2\nmachid=8010008\npri=1\n"
+               "switch_pri_and_reset=if test ${pri} = 0; then setenv pri 1; else setenv pri 0; fi; "
+               "setenv ps 1; saveenv; reset\nubootscript=run bootkernel\n")
+
+
+class Fake22(FakeAP):
+    """Arista 22's boot loader: refuses bootm, resets; its slots built on two dates."""
+
+    def __init__(self, dates=("2024-03-01   1:02:03", "2025-11-17   5:13:30"), smem=SMEM, **kw):
+        FakeAP.__init__(self, env=C360_22_ENV, boots=("stop", "stop", "stop"), **kw)
+        self.dates, self.smem, self.at = dates, smem, None
+        self.switched = False
+
+    def _uboot(self, line):
+        cmd = line.strip()
+        if cmd.startswith("bootm"):
+            self.typed_uboot.append(line)
+            self.out += "Booting restricted without authentication!!\r\nresetting ...\r\n"
+            self.state = "off"
+            self.reads = 0
+            return
+        if cmd == "smeminfo":
+            self.typed_uboot.append(line)
+            self.out += self.smem + self.PROMPT
+            return
+        if cmd.startswith("sf read"):
+            self.typed_uboot.append(line)
+            self.at = int(cmd.split()[3], 16)
+            self.out += "SF: 8388608 bytes @ 0x%x Read: OK\r\n" % self.at + self.PROMPT
+            return
+        if cmd.startswith("sf probe"):
+            self.typed_uboot.append(line)
+            self.out += "SF: Detected MX25U25635F\r\n" + self.PROMPT
+            return
+        if cmd.startswith("md.b"):
+            self.typed_uboot.append(line)
+            self.out += ("44000000: 17 00 00 00 03 00 00 00 00 00 00 00 28 00 00 44    ............(..D\r\n"
+                         "44000010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00    ................\r\n"
+                         "44000020: 00 00 00 00 00 00 00 00 d0 0d fe ed 00 3e aa d8    .............>..\r\n"
+                         "44000030: 00 00 00 38 00 3e a7 1c 00 00 00 28 00 00 00 11    ...8.>.....(....\r\n"
+                         + self.PROMPT)
+            return
+        if cmd.startswith("iminfo"):
+            self.typed_uboot.append(line)
+            slot = 0 if self.at == 0x7a0000 else 1
+            self.out += ("## Checking Image at 44000028 ...\r\n   FIT image found\r\n"
+                         "   FIT description: ARM64 OpenWrt FIT (Flattened Image Tree)\r\n"
+                         "   Created:         %s UTC\r\n" % self.dates[slot] + self.PROMPT)
+            return
+        if cmd == "run switch_pri_and_reset":
+            self.typed_uboot.append(line)
+            self.switched = True
+            self.out += ("Saving Environment to SPI Flash...\r\nPartition switched to 0\r\nRebooting..\r\n"
+                         "resetting ...\r\n\r\nU-Boot 2016.01 (Arista)\r\nStarting kernel ...\r\n")
+            self.state = "gone"
+            return
+        if cmd == "reset":
+            self.typed_uboot.append(line)
+            self.state = "gone"
+            return
+        FakeAP._uboot(self, line)
+
+
+def run22(fake, answers, found=("192.168.1.61", "Device MAC     : 00:03:7F:00:00:02\n"
+                                                 "Device Version : 19.0.0\nDevice Build   : 19.0.0-132\n")):
+    calls, said = [], []
+    with patched(find_stock=lambda prefix, timeout, mac=None: (calls.append(("find_stock", mac)) or found)):
+        c2, text, died = whole_run(fake, Args(backup_only=True), interactive=True, answers=list(answers))
+    return calls + c2, text, died
+
+
+fake = Fake22()
+calls, text, died = run22(fake, ["y", "y"])
+typed = fake.typed_uboot
+check("22's boot loader refuses the installer: said in plain words, the AP is stopped again, no saveenv by us",
+      not died and af.ARISTA_GATE in text and "cannot start" in text
+      and not any(t.strip() == "saveenv" or t.startswith("setenv pri") for t in typed), (text[-900:], typed))
+check("  each slot's kernel build is read (smeminfo, sf read, iminfo), and both dates are shown",
+      any(t == "smeminfo" for t in typed) and sum(t.startswith("iminfo") for t in typed) == 2
+      and "built 2025-11-17" in text and "built 2024-03-01" in text, text[-900:])
+check("  the older slot is offered, and on yes it is started with Arista's own switch (one env write)",
+      fake.switched and typed.count("run switch_pri_and_reset") == 1
+      and "Environment writes this run: 1" not in text            # say() is the log, not the screen
+      and ("find_stock", "00:03:7f:00:00:02") in calls, (calls, typed[-6:]))
+check("  then its version is read over the network and the way forward is said",
+      "runs Arista 19.0.0-132 from slot 0" in text and "Arista downgrade" in text, text[-700:])
+check("  nothing was saved or installed (the installer never ran)",
+      not any(isinstance(c, tuple) and c[0] in ("do_install", "finish") for c in calls)
+      and not os.path.isdir(os.path.join(tmp, "backups", "c360-00037f000002")))
+
+fake = Fake22()
+calls, text, died = run22(fake, ["y", "n"])
+check("answering no: no switch, the AP is reset to the firmware it runs",
+      not fake.switched and fake.typed_uboot[-1:] == ["reset"] and "starting its own firmware" in text,
+      fake.typed_uboot[-4:])
+
+fake = Fake22(dates=("2026-11-17   5:13:30", "2025-11-17   5:13:30"))
+calls, text, died = run22(fake, ["y"])
+check("the other slot is not older: not offered, the AP is reset",
+      not fake.switched and "not older" in text and fake.typed_uboot[-1:] == ["reset"], text[-500:])
+
+fake = Fake22(smem=" 0: 0:SBL1   0x0000ffff   0x0   0xc0000\r\n")
+calls, text, died = run22(fake, ["y"])
+check("kernels not in the NOR listing (an eMMC kernel): no dates, so no offer; reset",
+      not fake.switched and "could not be read" in text and fake.typed_uboot[-1:] == ["reset"]
+      and not any(t.startswith("sf read") for t in fake.typed_uboot), text[-500:])
+
+# ---------------------------------------------- the network path on Arista 22 --
+
+
+class FakePty:
+    def __init__(self, info):
+        self.text, self.sent, self.info = "[config]$ ", [], info
+
+    def wait(self, pat, timeout, mark=0, fail=None):
+        return re.search(pat, self.text[mark:])
+
+    def mark(self):
+        return len(self.text)
+
+    def since(self, mk):
+        return self.text[mk:]
+
+    def send(self, s):
+        self.sent.append(s)
+        self.text += s + "\r\n" + (self.info if s == "show device info" else "Invalid command\r\n") + "[config]$ "
+
+
+class FakeClient:
+    def invoke_shell(self, **kw):
+        return None
+
+    def close(self):
+        pass
+
+
+def ssh_open(host, user, password, **kw):
+    if user == "root":
+        raise Exception("Authentication failed")
+    return FakeClient()
+
+
+INFO22 = ("Device Model   : C-360\r\nDevice MAC     : 30:86:2D:00:00:01\r\nPlatform Sub ID: 1\r\n"
+          "Device Version : 22.3.1F\r\nDevice Build   : 22.3.1F-20\r\n")
+pty = FakePty(INFO22)
+with patched(ssh_open=ssh_open, Pty=lambda chan: pty, die=raising_die, **quiet):
+    try:
+        af._connect_once("192.0.2.9")
+        ok, msg = False, ""
+    except Died as e:
+        ok, msg = True, str(e)
+check("network path on Arista 22: stops before any way in is tried, says why and what to do",
+      ok and "Arista 22" in msg and "--serial" in msg and "downgrade" in msg and "Nothing was written" in msg
+      and not any("radartool" in s or s == "upgrade" for s in pty.sent), (msg, pty.sent))
+
+
+class GatePty:
+    def __init__(self, hits):
+        self.hits, self.cmds = hits, []
+
+    def run(self, cmd, timeout=60):
+        self.cmds.append(cmd)
+        dev = cmd.split("/dev/")[1].split()[0]
+        return ("3" if dev in self.hits else "0"), 0
+
+
+rows = af.mtd_table('dev:    size   erasesize  name\nmtd12: 00100000 00010000 "0:APPSBL"\n'
+                    'mtd13: 00100000 00010000 "0:APPSBL_1"\nmtd14: 00010000 00010000 "0:APPSBLENV"\n'
+                    'mtd20: 00800000 00010000 "0:HLOS"\n')
+gp = GatePty({"mtd12"})
+check("from a root shell: an APPSBL holding 22's boot loader is found; the env and kernels are not read",
+      af.boot_loader_gated(gp, rows) == ["0:APPSBL"] and len(gp.cmds) == 2
+      and all("grep -c" in c for c in gp.cmds), gp.cmds)
+check("  and the words for it say nothing was written and what puts the old one back",
+      "Nothing was written" in af.gated_words({"version": "19.0.0-132"}, ["0:APPSBL"])
+      and "downgrade" in af.gated_words({}, ["0:APPSBL"]))
+
 print()
 print("%d checks, %d failed" % (len(RESULTS), RESULTS.count(False)))
 sys.exit(1 if False in RESULTS else 0)

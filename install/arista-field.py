@@ -1961,6 +1961,14 @@ def _connect_once(host, user=None, password=None):
     alias = MODEL_ALIASES.get(model_key(parse_device_info(text)["name"] or ""))
     m.say("  This AP is %s, firmware %s." % ("a %s (a %s)" % (alias[1], MODELS[model]["name"]) if alias
                                             else "an Arista " + MODELS[model]["name"], fw or "?"))
+    # Arista 22 closed this way in, and its boot loader may refuse OpenWrt (B242):
+    # say so before typing anything, rather than fail at the root shell.
+    major = arista_major(fw)
+    if major is not None and major >= 22:
+        die(arista22_words(fw), hint="Nothing was written; the AP is as it was.")
+    if major == 21:
+        note("Arista 21 has not been tried with this tool; it stops before writing anything "
+             "if the way in or a check fails.")
     # Arista's failure detector puts an AP into failsafe after >5 warm boots in
     # 30 min (a C-460 test series did, 2026-11-13): it resets the AP config to
     # factory defaults, and the CLI then refuses radartool's shell.  Older builds
@@ -2154,6 +2162,9 @@ def verify_stock_emmc(pty, card):
     card["mtd_raw"] = mtd
     if not card["mtd"]:
         m.die("could not read the NOR layout")
+    card["gated"] = boot_loader_gated(pty, card["mtd"])
+    if card["gated"]:
+        m.say("  boot loader  %s: Arista 22's (starts only signed firmware)" % ", ".join(card["gated"]))
     gpt_raw = pty.must(EMMC_LIST % (d["emmc_disk"], d["emmc_disk"]), 30, "the eMMC partitions")
     rows = emmc_table(gpt_raw)
     card["emmc"] = rows
@@ -2294,6 +2305,9 @@ def verify_stock(pty, card):
     card["mtd_raw"] = mtd
     if not card["mtd"]:
         m.die("could not read the flash layout")
+    card["gated"] = boot_loader_gated(pty, card["mtd"])
+    if card["gated"]:
+        m.say("  boot loader  %s: Arista 22's (starts only signed firmware)" % ", ".join(card["gated"]))
     d = MODELS[card["model"]]
     s0 = find_part(card["mtd"], d["slot0"])
     s1 = find_part(card["mtd"], d["slot1"])
@@ -3518,6 +3532,8 @@ def do_ramboot(run, a, card, kind, pc_ip, ap_ip):
         verify_stock(run.shell, card)       # sets card["mac"]; refuses an odd unit
     itb, tag = ramboot_itb(a, card["model"])
     kexec = kind == "stock" and MODELS[card["model"]].get("ram_boot") == "kexec"
+    if kind == "stock" and not kexec and card.get("gated"):
+        m.die(gated_words(card, card["gated"]))
     m.say("")
     if kexec:
         m.say("RAM boot: Arista's running kernel loads this image and jumps to it (kexec).")
@@ -5382,6 +5398,126 @@ OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
 SERIAL_INSTALL = True
 
 
+# ---- Arista 22 (read on a secure-boot AP that went from 19.0.0 to 22.3.1F, 2026-12-05)
+# 22 closed the network way in: radartool's arguments are now quoted, and the
+# command needs 'privilege access' first.  On an AP with secure boot fused, its
+# boot loader (a new U-Boot written to 0:APPSBL by the upgrade) also refuses
+# anything Arista did not sign: bootm prints ARISTA_GATE and resets, so not even
+# a console RAM boot of OpenWrt starts.  The firmware the upgrade replaced is
+# still in the AP's other slot, and Arista's own switch_pri_and_reset starts it;
+# that gives back the older Arista (and the network way in), but the 22 boot
+# loader stays until an Arista downgrade puts the old one back.
+ARISTA_GATE = "Booting restricted without authentication"
+ARISTA_GATE_PAT = re.compile(re.escape(ARISTA_GATE))
+
+
+class BootRefused(Exception):
+    """U-Boot refused to start an unsigned image (Arista 22's boot loader)."""
+
+    def __init__(self, mark):
+        Exception.__init__(self, ARISTA_GATE)
+        self.mark = mark
+
+
+def arista_major(fw):
+    """22 from '22.3.1F-20', or None."""
+    mm = re.match(r"\s*\[?(\d+)\.\d", fw or "")
+    return int(mm.group(1)) if mm else None
+
+
+def arista22_words(fw):
+    return ("this AP runs Arista %s, and Arista 22 closed the way in this installer uses\n"
+            "over the network.  On APs with secure boot its boot loader also starts only\n"
+            "firmware Arista signed, so OpenWrt cannot start on it.\n"
+            "If the AP was upgraded to 22 from an older version, that version is usually\n"
+            "still in its other slot.  With a console cable,\n"
+            "  python arista-field.py --serial PORT\n"
+            "checks that slot and, if it holds an older build, offers to start it.\n"
+            "Otherwise downgrade the AP to Arista 20 or older with Arista's own upgrade,\n"
+            "then run this again." % fw)
+
+
+def boot_loader_gated(pty, rows):
+    """The boot loader partitions (0:APPSBL, 0:APPSBL_1) that hold Arista 22's
+    boot loader, read from the running firmware's root shell."""
+    hits = []
+    for r in rows or ():
+        if re.fullmatch(r"(?i)(0:)?appsbl(_?1)?", r.get("name", "")) and not is_ubi_volume(r):
+            out, _rc = pty.run("grep -c '%s' /dev/%s 2>/dev/null" % (ARISTA_GATE, r["dev"]), 60)
+            if out.strip().isdigit() and int(out.strip()) > 0:
+                hits.append(r["name"])
+    return hits
+
+
+def gated_words(card, hits):
+    return ("this AP's boot loader (%s) is Arista 22's, which starts only firmware Arista\n"
+            "signed, so OpenWrt cannot start on it, even though the firmware running now is %s.\n"
+            "An Arista downgrade to 20 or older (Arista's own upgrade) puts the old boot\n"
+            "loader back; then run this again.  Nothing was written."
+            % (", ".join(hits), card.get("version") or card.get("firmware") or "older"))
+
+
+def _uboot_parts(text):
+    """{name: (start, size)} from U-Boot's smeminfo listing."""
+    out = {}
+    for name, start, size in re.findall(r"^\s*\d+:\s+(\S+)\s+0x[0-9a-fA-F]+\s+(0x[0-9a-fA-F]+)\s+"
+                                        r"(0x[0-9a-fA-F]+)", text, re.M):
+        out[name.lower()] = (int(start, 16), int(size, 16))
+    return out
+
+
+SLOT_KERNELS = {0: ("0:hlos", "hl_backup0"), 1: ("0:hlos_1", "0:hlos1", "hl_backup1")}
+
+
+def _md_bytes(text):
+    """The bytes of U-Boot md.b output ('44000000: d0 0d fe ed ...    ....')."""
+    out = bytearray()
+    for line in text.splitlines():
+        mm = re.match(r"\s*[0-9a-fA-F]{8}:((?:\s[0-9a-fA-F]{2}){1,16})", line)   # 16 a line; the text after
+        if mm:
+            out += bytes(int(b, 16) for b in mm.group(1).split())
+    return bytes(out)
+
+
+def _fit_created(text):
+    """The build time a FIT names (U-Boot iminfo's 'Created:'), as a datetime, or None."""
+    import datetime
+    mm = re.search(r"Created:\s+(\d{4})-\s*(\d+)-\s*(\d+)\s+(\d+):(\d+):(\d+)", text)
+    if not mm:
+        return None
+    try:
+        return datetime.datetime(*[int(x) for x in mm.groups()])
+    except ValueError:
+        return None
+
+
+def slot_builds(con, env, load="0x44000000"):
+    """At the U-Boot prompt: the build time of each slot's kernel, read from the
+    NOR (sf read, then iminfo): {0: datetime|None, 1: datetime|None}, or None
+    when the kernels are not where this can read them (an eMMC kernel, or no
+    smeminfo).  Reads only."""
+    parts = _uboot_parts(uboot(con, "smeminfo", 20))
+    where = {}
+    for slot, names in SLOT_KERNELS.items():
+        hit = next((parts[n] for n in names if n in parts), None)
+        if hit:
+            where[slot] = hit
+    if len(where) != 2:
+        return None
+    uboot(con, "sf probe", 20)
+    built = {}
+    for slot, (start, size) in where.items():
+        uboot(con, "sf read %s 0x%x 0x%x" % (load, start, size), 120)
+        raw = _md_bytes(uboot(con, "md.b %s 0x40" % load, 20))
+        off = raw.find(b"\xd0\x0d\xfe\xed")          # a FIT, at 0 or behind a signing header
+        if off < 0:
+            built[slot] = None
+            continue
+        info = uboot(con, "iminfo 0x%x" % (int(load, 16) + off), 60)
+        built[slot] = _fit_created(info)
+    return built
+
+
 def ensure_pyserial(interactive):
     """The console needs pyserial; offered the way paramiko is."""
     try:
@@ -5512,16 +5648,18 @@ def uboot(con, cmd, timeout=30):
     return UBOOT_PROMPT.sub("", seg).strip("\r\n")
 
 
-def catch_uboot(con, minutes=5):
+def catch_uboot(con, minutes=5, mk=None):
     """Stop U-Boot at its prompt.  The stop string goes out only once a boot
-    banner is seen, so nothing is ever typed into a running Linux's login."""
-    mk = con.mark()          # kept: a boot that starts during the check below counts
-    con.write("\r")
-    if con.wait_for([UBOOT_PROMPT], 2, mk)[0] == 0:
-        return                                       # already at the prompt
-    tell("")
-    tell("Now turn the AP off and on again (unplug its power or PoE cable for a few")
-    tell("seconds).  This watches the console and stops the boot loader.")
+    banner is seen, so nothing is ever typed into a running Linux's login.
+    With mk (the AP is restarting by itself from there), no power cycle is asked for."""
+    if mk is None:
+        mk = con.mark()      # kept: a boot that starts during the check below counts
+        con.write("\r")
+        if con.wait_for([UBOOT_PROMPT], 2, mk)[0] == 0:
+            return                                   # already at the prompt
+        tell("")
+        tell("Now turn the AP off and on again (unplug its power or PoE cable for a few")
+        tell("seconds).  This watches the console and stops the boot loader.")
     end = time.time() + minutes * 60
     seen = False
     while time.time() < end:
@@ -5660,8 +5798,10 @@ def serial_ramboot(con, run, model, itb, pc_ip, ap_ip):
             time.sleep(3)
     boot = "bootm %s#%s" % (load, cfg) if cfg else "bootm %s" % load
     mk = con.type_line(boot)
-    i, seg = con.wait_for([re.compile(r"Starting kernel|Uncompressing Linux|Booting Linux"), UBOOT_PROMPT],
-                          90, mk)
+    i, seg = con.wait_for([re.compile(r"Starting kernel|Uncompressing Linux|Booting Linux"), UBOOT_PROMPT,
+                           ARISTA_GATE_PAT], 90, mk)
+    if i == 2:
+        raise BootRefused(mk)      # Arista 22's boot loader; it resets the AP by itself
     if i != 0:
         die("U-Boot did not start the installer:\n%s" % seg.strip()[-400:],
             hint="Nothing was written.  Turn the AP off and on to start Arista's firmware again.")
@@ -5815,6 +5955,81 @@ def serial_backup(ssh, card, outdir, env_text):
     return manifest
 
 
+def serial_refused(con, run, model, mac, prefix, interactive, mk):
+    """U-Boot refused the installer (Arista 22's boot loader, secure boot on).
+    Say so; then, if the AP's other slot holds an older build, offer Arista's
+    own slot switch to start it.  Nothing else is written."""
+    tell("")
+    tell("This AP's boot loader refused to start the installer:")
+    tell("  \"%s\"" % ARISTA_GATE)
+    tell("It is Arista 22's boot loader on an AP with secure boot: it starts only firmware")
+    tell("Arista signed, so OpenWrt cannot start on this AP as it is, and the installer")
+    tell("(which saves and installs from memory) cannot either.  Nothing was written.")
+    tell("An Arista downgrade to 20 or older puts the old boot loader back; then this")
+    tell("tool can save and install.")
+    tell("")
+    tell("The AP is restarting by itself; stopping its boot loader again to look at its slots.")
+    catch_uboot(con, mk=mk)
+    env, _text = uboot_env(con)
+
+    def leave(msg):
+        if msg:
+            tell(msg)
+        con.write("reset\r")
+        tell("The AP is starting its own firmware again.")
+        report_writes(run)
+        tell("  Log:   %s" % log_path())
+
+    pri = env.get("pri")
+    if pri not in ("0", "1") or "switch_pri_and_reset" not in env:
+        return leave("Its boot loader has no slot switch this tool knows, so it is left as it is.")
+    this, other = int(pri), 1 - int(pri)
+    with Heartbeat("Reading each slot's build date"):
+        builds = slot_builds(con, env)
+    if not builds or builds.get(this) is None or builds.get(other) is None:
+        return leave("The build date of the firmware in each slot could not be read here (its kernels\n"
+                     "are not where this tool reads them, or one slot is empty), so starting the other\n"
+                     "slot is not offered.")
+    tell("")
+    tell("  slot %d (the one it starts now): built %s" % (this, builds[this].strftime("%Y-%m-%d")))
+    tell("  slot %d:                          built %s" % (other, builds[other].strftime("%Y-%m-%d")))
+    if builds[other] >= builds[this]:
+        return leave("The other slot is not older, so there is no older firmware to go back to.")
+    tell("")
+    tell("Slot %d holds an older build: most likely the firmware this AP ran before Arista 22." % other)
+    tell("Starting it gives that firmware back, and with Arista 20 or older this tool's")
+    tell("network way in works again.  It does not change the boot loader: OpenWrt still")
+    tell("cannot start until an Arista downgrade puts the old boot loader back.")
+    tell("Arista's own slot switch does it: one boot-loader setting (pri), saved.")
+    if not interactive:
+        return leave("Run this in a terminal to be asked whether to start it.")
+    tell("")
+    if not confirm("Start slot %d now?" % other, "run this again in a terminal"):
+        return leave("")
+    mk2 = con.type_line("run switch_pri_and_reset")
+    run.env_writes.append("pri %d -> %d (Arista's own switch_pri_and_reset)" % (this, other))
+    tell("  Switched: the AP is starting slot %d." % other)
+    with Heartbeat("Waiting for it to start"):
+        con.wait_for([re.compile(r"Starting kernel|Booting Linux")], 180, mk2)
+        ip, text = find_stock(prefix, 600, mac=mac) if mac else (None, None)
+    tell("")
+    if ip:
+        fw = parse_device_info(text or "")["firmware"] or "?"
+        major = arista_major(fw)
+        tell("Done.  This %s runs Arista %s from slot %d, at %s." % (MODELS[model]["name"], fw, other, ip))
+        if major is not None and major <= 20:
+            tell("This tool's network way in works on it again (--backup-only saves it), but the")
+            tell("boot loader is still Arista 22's: installing OpenWrt waits for an Arista downgrade.")
+        else:
+            tell("That is newer than Arista 20, so this tool's network way in is still closed on it.")
+    else:
+        tell("Switched to slot %d, but the AP was not found on this network within 10 minutes." % other)
+        tell("If that slot cannot start, Arista's boot loader goes back to slot %d by itself" % this)
+        tell("after a few tries.")
+    report_writes(run)
+    tell("  Log:   %s" % log_path())
+
+
 def serial_main(a, run, interactive):
     """--serial: the whole run through the console cable plus the network."""
     global TOTAL_STEPS, PURPOSE, THIS_RUN
@@ -5916,7 +6131,10 @@ def serial_main(a, run, interactive):
     check_ports(True, False)
     step("Start the installer from memory", "U-Boot fetches it from this PC over TFTP; nothing is saved.",
          "Allow UDP 69 through this PC's firewall.  Nothing was written.")
-    booted = serial_ramboot(con, run, model, itb, pc_ip, ap_ip)
+    try:
+        booted = serial_ramboot(con, run, model, itb, pc_ip, ap_ip)
+    except BootRefused as e:
+        return serial_refused(con, run, model, mac, prefix, interactive, e.mark)
     step("Find the installer", "Its console says which address it took.",
          "Nothing was written.  Turn the AP off and on to start Arista's firmware.")
     with Heartbeat("Waiting for the installer to start"):
@@ -6671,6 +6889,11 @@ def main():
             verify_stock(shell, card)
         tell("     %s, firmware %s, MAC %s; laid out as expected"
              % (mdl["name"], card.get("version", "?"), card.get("mac", "?")))
+        if action == "install" and card.get("gated"):
+            # Its boot loader would refuse the installer, and on an eMMC model the
+            # installed kernel too (a refusal resets before any fallback runs).
+            pty_clean(shell, host, wait=False)
+            m.die(gated_words(card, card["gated"]))
         if manifest and card.get("mac") and manifest.get("mac") and card["mac"] != manifest["mac"]:
             m.die("that saved firmware belongs to the AP with MAC %s, and this one is %s.\n"
                   "Nothing was changed." % (manifest["mac"], card["mac"]))

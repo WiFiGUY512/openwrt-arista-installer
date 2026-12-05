@@ -158,13 +158,23 @@ that file if you are stuck.
 
 ## Arista firmware 22 and later
 
-On an AP running Arista 22.x (the C-360 and W-318 can), the network
-installer's way in may not work; 18.x and older are fine. Two ways around it:
+Arista 22 closed the way in this installer uses over the network, so on an AP
+running 22.x it stops before trying anything and says why. On an AP with secure
+boot, the 22 upgrade also writes a new boot loader that starts only firmware
+Arista signed: OpenWrt cannot start on that AP, not even through the console
+cable, until the old boot loader is back. Arista 20 and older are fine.
 
-- **Downgrade the AP to Arista 18.x first**, then run the installer as usual.
-  A user with an AP on 22 has installed this way.
-- **Use the console cable**, which works whatever firmware the AP runs: the
-  tool saves the AP's own firmware and installs OpenWrt through it.
+- **Downgrade the AP to Arista 20 or older** with Arista's own upgrade, which
+  puts the old boot loader back, then run the installer as usual. A user with
+  an AP on 22 has installed this way (down to 18).
+- **With a console cable**, `--serial` sees whether the boot loader refuses.
+  If it does, the tool reads the build date of the firmware in each of the
+  AP's two slots, and if the other slot holds an older build (usually what the
+  AP ran before 22), it offers to start it with Arista's own slot switch, one
+  boot-loader setting. That gives back the older Arista firmware and the
+  network way in, but not the old boot loader: installing OpenWrt still waits
+  for the downgrade. On an AP whose boot loader does not refuse, the console
+  path saves and installs as usual, whatever Arista version it runs.
 
 Through the console cable:
 
