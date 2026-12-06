@@ -41,7 +41,8 @@ will see, what it needs, and what to do if it stops.
 > firmware still in the AP's other slot. **Check the Arista version before you
 > buy an AP for OpenWrt, and install OpenWrt before upgrading one to 22:** an
 > AP or model that has only ever had Arista 22 may have no way to OpenWrt. See
-> [install/README.md](install/README.md#arista-firmware-22-and-later).
+> [install/README.md](install/README.md#arista-firmware-22-and-later). What
+> that means for reusing these APs: [ARISTA-22-AND-REUSE.md](ARISTA-22-AND-REUSE.md).
 
 ## Models
 
