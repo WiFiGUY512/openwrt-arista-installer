@@ -166,7 +166,9 @@ cable, until the old boot loader is back. Arista 20 and older are fine.
 
 - **Downgrade the AP to Arista 20 or older** with Arista's own upgrade, which
   puts the old boot loader back, then run the installer as usual. A user with
-  an AP on 22 has installed this way (down to 18).
+  an AP on 22 has installed this way (down to 18). The downgrade needs the
+  older Arista firmware file for your model. Only Arista supplies it; this
+  project cannot ship it.
 - **With a console cable**, `--serial` sees whether the boot loader refuses.
   If it does, the tool reads the build date of the firmware in each of the
   AP's two slots, and if the other slot holds an older build (usually what the
@@ -175,6 +177,23 @@ cable, until the old boot loader is back. Arista 20 and older are fine.
   network way in, but not the old boot loader: installing OpenWrt still waits
   for the downgrade. On an AP whose boot loader does not refuse, the console
   path saves and installs as usual, whatever Arista version it runs.
+
+**Before you buy an AP for OpenWrt, or update one:**
+
+- **Check the Arista version first.** An AP on Arista 20 or older installs as
+  usual. An AP on 22 needs the downgrade above before anything else.
+- **Do not upgrade an AP you plan to convert to Arista 22.** Install OpenWrt
+  first. Arista can also close the downgrade in a later release, so sooner is
+  safer than later.
+- **An AP that has only ever had Arista 22 may have no way to OpenWrt.** The
+  downgrade works by putting an older Arista boot loader back. A model or
+  hardware revision whose first Arista firmware is 22 has no older one, and
+  OpenWrt cannot be installed on it. An AP that left the factory on 22 can be
+  downgraded only if an older Arista build supports its hardware; no such AP
+  has been tried yet.
+- **Why OpenWrt cannot bring its own boot loader:** on an AP with secure boot,
+  the chip checks the boot loader against a key set at the factory and starts
+  only one Arista signed. Only Arista can change that.
 
 Through the console cable:
 

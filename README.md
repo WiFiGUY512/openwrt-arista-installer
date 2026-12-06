@@ -38,7 +38,9 @@ will see, what it needs, and what to do if it stops.
 > Arista signed, so OpenWrt cannot start there, not even through the console
 > cable. Downgrading the AP to Arista 20 or older first (a user went to 18)
 > makes it work. With a console cable the tool can also start the older Arista
-> firmware still in the AP's other slot. See
+> firmware still in the AP's other slot. **Check the Arista version before you
+> buy an AP for OpenWrt, and install OpenWrt before upgrading one to 22:** an
+> AP or model that has only ever had Arista 22 may have no way to OpenWrt. See
 > [install/README.md](install/README.md#arista-firmware-22-and-later).
 
 ## Models
