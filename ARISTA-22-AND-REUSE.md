@@ -61,6 +61,12 @@ ago: the owner can turn Secure Boot off or load their own key.
 - Right-to-repair laws should cover business equipment and the software locks
   on it, not only consumer goods and spare parts.
 
+Arista's own firmware for these APs starts from OpenWrt. It is built with
+Qualcomm's SDK, which is based on OpenWrt: the stock kernel's boot line names
+"OpenWrt GCC" as its compiler, and firmware 22 still runs OpenWrt's init system
+and message bus (procd and ubus). So the software Arista ships began as the
+same open project its boot loader now locks out.
+
 I am not asking Arista to support OpenWrt or to weaken anything on a network it
 manages. I am asking that hardware people bought, and then bought again
 second-hand, can go on working after the vendor is done with it.
