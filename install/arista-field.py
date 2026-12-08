@@ -1624,7 +1624,10 @@ def connect(host, user=None, password=None):
             if attempt == 2:
                 m.die("the AP keeps answering with its config shell instead of the "
                       "injected one.  Power-cycle it, wait for it to come up, and run "
-                      "again; nothing has been written to it.")
+                      "again; nothing has been written to it.  If it ends the same way "
+                      "after that, this firmware build is one the tool has not met: open "
+                      "an issue with the log file, or install over the console cable "
+                      "(--serial PORT).")
             wait_reboot(host)
             m.say("  trying again.")
 
@@ -1769,6 +1772,13 @@ def _upgrade_wizard(pty, host, payload):
     if not pty.wait(SHELL_PAT, 20):
         raise MethodFailed("'n' at Continue? did not return to the config shell:\n%s"
             % pty.since(mk).strip()[-600:])
+    if not _URL_FORM_OK:
+        # Nothing has started and the config shell is back.  On the builds that
+        # echo the source (13.x, 16.x, 18.x) radartool is the way in that has
+        # been seen to work; 'upgrade url' has not handed a shell back on any
+        # unit yet, and on a C-200 on 13.0.0-67.10 it started a real upgrade
+        # from nothing (2026-12-07).  So radartool has its turn first.
+        raise EchoWizard("this build's 'upgrade' echoes its source instead of reading one")
     line = "upgrade url %s" % payload
     say("  This build echoes the upgrade source instead of reading one, so it is")
     say("  passed as 'upgrade url <source>'; the echo line has to show this host")
@@ -1800,6 +1810,18 @@ def _upgrade_wizard(pty, host, payload):
 
 class MethodFailed(Exception):
     """One way in did not produce a shell; the next one is tried."""
+
+
+class EchoWizard(MethodFailed):
+    """The upgrade wizard echoes its source instead of asking for one, and
+    radartool has not been tried yet.  Continue? was declined, so nothing was
+    started.  get_root_shell tries radartool next, whatever the model's own
+    order says, and comes back to the wizard's 'upgrade url' form last."""
+
+
+# Whether the echo-style wizard may go on to 'upgrade url <source>'.  Set by
+# get_root_shell: only once radartool has had its turn.
+_URL_FORM_OK = False
 
 
 ROOT_METHOD_USED = None
@@ -1852,21 +1874,40 @@ def get_root_shell(pty, host, payload, model):
     radartool comes first everywhere: it is a documented CLI command whose
     arguments reach a shell, rather than an eval inside a download path.  A
     model can put the wizard first (MODELS[...]["root_order"]) where radartool
-    is known to be absent, which is the C-230 at 8.9.0.
+    is known to be absent, which is the C-230 at 8.9.0 and the C-200 at 11.0.0.
+    That order is for those old builds only: when the wizard shows itself to be
+    the newer kind (it echoes its source, EchoWizard), radartool is tried before
+    the wizard's 'upgrade url' form on every model.
     """
-    global ROOT_METHOD_USED
-    order = MODELS.get(model, {}).get("root_order") or ("radartool", "upgrade")
+    global ROOT_METHOD_USED, _URL_FORM_OK
+    order = list(MODELS.get(model, {}).get("root_order") or ("radartool", "upgrade"))
     by_id = {m[0]: m for m in ROOT_METHODS}
     failures = []
-    for mid in order:                      # the order is the model's, not the tuple's
+    tried = []
+    i = 0
+    while i < len(order):                  # the order is the model's, not the tuple's
+        mid = order[i]
+        i += 1
         if mid not in by_id:
             continue
         _, label, attempt = by_id[mid]
+        if mid == "upgrade":
+            _URL_FORM_OK = "radartool" in tried
+        tried.append(mid)
         try:
             if attempt(pty, host, payload):
                 ROOT_METHOD_USED = mid
                 say("  root shell via %s." % label)
                 return mid
+        except EchoWizard as e:
+            # A model whose older firmware has no radartool puts the wizard
+            # first (the C-200 and C-230), or has only the wizard (the W-118
+            # and O-105).  This unit's firmware is a newer kind: radartool
+            # next, then the wizard's url form as the last thing tried.
+            note("%s: %s; trying radartool first." % (label, e))
+            order[i:] = ["radartool", "upgrade"] + [x for x in order[i:]
+                                                    if x not in ("radartool", "upgrade")]
+            continue                       # the config shell is already back
         except MethodFailed as e:
             note("%s: %s" % (label, e))
             failures.append((label, str(e)))
@@ -4567,7 +4608,11 @@ def parse_neighbours(text):
 
 def neighbours():
     text = ""
-    for cmd in (["arp", "-a"], ["ip", "neigh"]):
+    # -n: macOS's and Linux's arp look every address up by name otherwise,
+    # which can outlast the timeout and leave the table unread.  Windows' arp
+    # never looks names up and has no such option.
+    arp = ["arp", "-a"] if os.name == "nt" else ["arp", "-an"]
+    for cmd in (arp, ["ip", "neigh"]):
         try:
             text += subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout + "\n"
         except Exception:
