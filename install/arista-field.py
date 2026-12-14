@@ -50,6 +50,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zlib
 
 # A Windows console is often cp1252: any non-ASCII byte -- from this script or
 # from the AP -- would otherwise raise UnicodeEncodeError mid-run.
@@ -970,6 +971,56 @@ MODELS = {
         # so it gets a bigger staging tmpfs than the C-260.
         "stage_mb": 1024,
     },
+    "c330": {
+        "name": "C-330",
+        # IPQ6018 (the W-318's SoC), eMMC + 32 MiB SPI NOR -- NOT the C-360's
+        # ipq807x.  First unit seen 2026-12-11 (U-Boot banner "C330 QSDK
+        # IPQ6018.ILQ.11.4", board id 0x8030004, Arista-OUI MAC e4:d1:24).
+        "target": "qualcommax/ipq60xx",
+        "device": "arista_c-330",
+        "fit_cfg": "config@cp01-c5",       # the id Arista's own kernel FIT carries on it
+        "fdt_high": None,
+        "storage": "emmc",
+        "emmc_disk": "mmcblk0",
+        # eMMC GPT read from the unit (mmc part): the same shape as the W-318 --
+        # two 128 MiB systems and two 256 MiB data partitions.
+        "emmc_parts": (("rootfs", 1, 34, 262144),
+                       ("rootfs_1", 2, None, 262144),
+                       ("rootfs_data", 3, None, 524288),
+                       ("rootfs_data_1", 4, None, 524288)),
+        "slot0_parts": ("rootfs", "rootfs_data"),
+        "slot1_parts": ("rootfs_1", "rootfs_data_1"),
+        "overlay_part": "rootfs_data",
+        # Kernel in NOR 0:HLOS / 0:HLOS_1, as on the W-318: no factory.ubi, so
+        # the release image is the sysupgrade one and the RAM installer's
+        # arista-c330-install writes it itself.
+        "image": "sysupgrade",
+        "appsblenv": ("0:APPSBLENV", "0:appsblenv"),
+        "need_nor": ("0:HLOS_1", "0:hlos_1"),
+        # The C-330's stock env has only ubootscript (no ubootscriptv2); its
+        # stock boot command is a bare 'run ubootscript'.
+        "need_env": ("bootcmd", "ubootscript", "pri"),
+        "stock_bootcmd": "run ubootscript",
+        "nor_total": 32 * 1024 * 1024,
+        # The network fetch uses the helper-var form (as the W-318), so no line
+        # pasted into Arista's short-lived shell is long; a few attempts for the
+        # link to come up.
+        "net_helper": True,
+        "net_tries": 4,
+        # Installed by the image's own script, like the W-318: it checks the unit
+        # (layout, calibration, that slot 1 holds an Arista system with the board
+        # data OpenWrt's first boot copies from it) and writes one fw_setenv, the
+        # eMMC "rootfs" and NOR 0:HLOS.  Slot 1 (Arista) is kept, and the
+        # installed boot command (run owrt_boot; run arista_boot) falls back to
+        # it on its own, so a stopped install still boots Arista.
+        "installer": "arista-c330-install",
+        "install_by": "script",
+        "pri_note": "Arista's copy in slot 1 is kept as the fallback; the install replaces slot 0.",
+        # Its boot loader is the older 2023 U-Boot (no "Booting restricted" gate)
+        # and starts an unsigned RAM image, so OpenWrt is not locked out here the
+        # way a gated Arista-22 loader locks out a C-360.  Install proven on a
+        # unit 2026-12-12.
+    },
     "c260": {
         "name": "C-260",
         "target": "qualcommax/ipq807x",
@@ -1544,6 +1595,110 @@ class Tftp:
             m.say("  TFTP: %s" % e)
         finally:
             s.close()
+
+
+class TftpSink:
+    """The other direction: receive one upload at a time (U-Boot 'tftpput'), so
+    a model with no OpenWrt build can still have its flash read straight from the
+    boot loader -- the AP pushes each chunk here.  Answers blksize/tsize/timeout.
+    Only the latest upload is kept; take() returns it and clears it."""
+
+    def __init__(self, port=69):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind(("0.0.0.0", port))
+        except OSError as e:
+            die(port_trouble("udp", port, e))
+        self._lock = threading.Lock()
+        self._done = {}                               # name -> bytes, once fully received
+        self._run = True
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self):
+        while self._run:
+            try:
+                pkt, peer = self.sock.recvfrom(1500)
+            except OSError:
+                return
+            if len(pkt) < 2 or struct.unpack("!H", pkt[:2])[0] != 2:   # WRQ only
+                continue
+            parts = pkt[2:].split(b"\0")
+            name = parts[0].decode(errors="replace").lstrip("/")
+            opts = {}
+            for i in range(2, len(parts) - 1, 2):
+                if parts[i]:
+                    opts[parts[i].decode(errors="replace").lower()] = parts[i + 1].decode(errors="replace")
+            threading.Thread(target=self._session, args=(peer, name, opts), daemon=True).start()
+
+    def _session(self, peer, name, opts):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("0.0.0.0", 0))
+        s.settimeout(3)
+        blk = 512
+        if "blksize" in opts:
+            try:
+                blk = max(8, min(int(opts["blksize"]), 1468))
+            except ValueError:
+                blk = 512
+        if opts:
+            oack = b""
+            if "blksize" in opts:
+                oack += b"blksize\0%d\0" % blk
+            if "timeout" in opts:
+                oack += b"timeout\0%s\0" % opts["timeout"].encode()
+            if "tsize" in opts:
+                oack += b"tsize\0%s\0" % opts["tsize"].encode()
+            ack = struct.pack("!H", 6) + oack          # OACK starts the transfer
+        else:
+            ack = struct.pack("!HH", 4, 0)             # plain ACK of block 0
+        buf = bytearray()
+        want, idle = 1, 0
+        try:
+            while True:
+                s.sendto(ack, peer)
+                try:
+                    pkt, who = s.recvfrom(blk + 64)
+                except socket.timeout:
+                    idle += 1
+                    if idle > 10:
+                        return
+                    continue
+                if who != peer or len(pkt) < 4:
+                    continue
+                op, n = struct.unpack("!HH", pkt[:4])
+                if op != 3:
+                    continue
+                idle = 0
+                if n == (want & 0xFFFF):
+                    buf += pkt[4:]
+                    ack = struct.pack("!HH", 4, n)
+                    want += 1
+                    if len(pkt) - 4 < blk:
+                        s.sendto(ack, peer)            # ack the last block
+                        with self._lock:
+                            self._done[name] = bytes(buf)
+                        return
+                else:
+                    s.sendto(struct.pack("!HH", 4, n), peer)
+        finally:
+            s.close()
+
+    def take(self, name, timeout=30):
+        """The bytes of the named upload once it has fully arrived, or None."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self._lock:
+                if name in self._done:
+                    return self._done.pop(name)
+            time.sleep(0.05)
+        return None
+
+    def close(self):
+        self._run = False
+        try:
+            self.sock.close()
+        except Exception:
+            pass
 
 
 # --- 1. connect --------------------------------------------------------------
@@ -5434,7 +5589,7 @@ UBOOT_PROMPT_LINE = re.compile(r"(?m)^\s*(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=
 # C-360's was seen on one unit only.
 MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
            0x8010000: ("c260",), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
-           0x8050c01: ("c460",)}
+           0x8050c01: ("c460",), 0x8030004: ("c330",)}
 OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
 # Both have run on a unit through its console (a C-360, 2026-12-02): saving the
 # firmware in the morning, and in the evening a full install (backup, then build
@@ -6000,6 +6155,235 @@ def serial_backup(ssh, card, outdir, env_text):
     return manifest
 
 
+# ---- boot-loader backup: for a model with no OpenWrt build (serial_uboot_run) ----
+# When there is no OpenWrt image, the usual backup (RAM installer + SSH) cannot
+# run, because it boots OpenWrt to read the flash.  The boot loader can read the
+# flash itself, though: sf read for the NOR, mmc read for the eMMC.  Each chunk is
+# read into RAM, crc32-checked on the AP, pushed here with tftpput, and compared.
+# Nothing is written to the AP (setenv only, never saved).
+
+UBOOT_CRC = re.compile(r"==>\s*([0-9a-fA-F]{8})")
+UBOOT_BACKUP_CHUNK = 16 * 1024 * 1024
+UBOOT_LOAD = 0x44000000
+
+
+def _smem_parts(text):
+    """(num, name, start, size) for each NOR partition in smeminfo output."""
+    return [(int(n), name, int(s, 16), int(z, 16)) for n, name, s, z in
+            re.findall(r"^\s*(\d+):\s+(\S+)\s+0x[0-9a-fA-F]+\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)",
+                       text, re.M)]
+
+
+def _mmc_parts(text):
+    """(num, name, start_lba, blocks) for each eMMC GPT partition in 'mmc part'."""
+    out = []
+    for num, a, b, name in re.findall(r'^\s*(\d+)\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+"([^"]+)"',
+                                      text, re.M):
+        out.append((int(num), name, int(a, 16), int(b, 16) - int(a, 16) + 1))
+    return out
+
+
+def uboot_read_region(con, sink, read_cmd_for, total, name, label):
+    """Read `total` bytes with read_cmd_for(offset, nbytes) (an sf/mmc read), in
+    chunks, checking each against the AP's own crc32; the bytes, a chunk at a
+    time.  Raises on a mismatch that does not clear after retries."""
+    done = 0
+    while done < total:
+        n = min(UBOOT_BACKUP_CHUNK, total - done)
+        data = None
+        for attempt in (1, 2, 3):
+            out = uboot(con, read_cmd_for(done, n), 300)
+            if re.search(r"(?i)error|fail|bad", out):
+                say("  %s: read at 0x%x said %r" % (label, done, out.strip()[-120:]))
+                continue
+            mm = UBOOT_CRC.search(uboot(con, "crc32 0x%x 0x%x" % (UBOOT_LOAD, n), 120))
+            if not mm:
+                continue
+            want = int(mm.group(1), 16)
+            sink.take(name, 0)                       # drop any stale copy
+            out = uboot(con, "tftpput 0x%x 0x%x %s" % (UBOOT_LOAD, n, name), 600)
+            got = sink.take(name, 20)
+            if got is not None and len(got) == n and (zlib.crc32(got) & 0xFFFFFFFF) == want:
+                data = got
+                break
+            say("  %s: chunk at 0x%x did not match on try %d (%s)"
+                % (label, done, attempt, "no bytes arrived" if got is None else "crc/length"))
+        if data is None:
+            die("could not copy %s from the boot loader (chunk at 0x%x of 0x%x)." % (label, done, total),
+                hint="Check the console cable and that UDP 69 is allowed in from the AP.  "
+                     "Nothing was written.")
+        yield done, data
+        done += n
+
+
+def serial_uboot_backup(con, run, model, env, env_text, mac, pc_ip, ap_ip, outdir):
+    """Save the whole flash from the U-Boot prompt: the 32 MiB NOR (cut into its
+    partitions) and the eMMC firmware partitions.  Writes a manifest in the same
+    shape as serial_backup, so --extract-firmware reads it.  Nothing is written
+    to the AP."""
+    d = MODELS[model]
+    os.makedirs(outdir, exist_ok=True)
+    prefix = ap_ip.rsplit(".", 1)[0]
+    for c in ("setenv ipaddr %s" % ap_ip, "setenv serverip %s" % pc_ip,
+              "setenv gatewayip %s.1" % prefix, "setenv netmask 255.255.255.0", "sf probe"):
+        uboot(con, c)
+    smem = uboot(con, "smeminfo", 30)
+    mmc = uboot(con, "mmc part", 30) if is_emmc(model) else ""
+    texts = {"u-boot-env.txt": env_text, "smeminfo.txt": smem, "mmc-part.txt": mmc,
+             "mmc-info.txt": uboot(con, "mmc info", 20) if is_emmc(model) else "",
+             "u-boot-version.txt": uboot(con, "version", 20)}
+    for fname, text in texts.items():
+        if text:
+            with open(os.path.join(outdir, fname), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text.replace("\r", ""))
+
+    nor_parts = _smem_parts(smem)
+    nor_total = max((s + z for _, _, s, z in nor_parts), default=d.get("nor_total", 0))
+    manifest = {"model": model, "name": d["name"], "mac": mac, "version": None, "host": None,
+                "via": "serial-uboot", "when": time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime()),
+                "partitions": []}
+    say("")
+    say("Saving this %s's firmware to %s" % (d["name"], outdir))
+    check_ports(True, False)           # before the sink takes 69, so the check can bind it
+    sink = TftpSink()                  # the AP pushes each chunk here with tftpput
+    run.tftp = sink
+    try:
+        # NOR: read the whole chip, then cut it into partitions here.
+        nor = bytearray()
+        with Heartbeat("NOR (%d MiB)" % (nor_total >> 20), 12):
+            for _off, chunk in uboot_read_region(
+                    con, sink, lambda o, n: "sf read 0x%x 0x%x 0x%x" % (UBOOT_LOAD, o, n),
+                    nor_total, "nor.bin", "NOR"):
+                nor += chunk
+        os.makedirs(os.path.join(outdir, "nor"), exist_ok=True)
+        with open(os.path.join(outdir, "nor-full.bin"), "wb") as f:
+            f.write(nor)
+        for num, name, start, size in nor_parts:
+            blob = bytes(nor[start:start + size])
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+            fname = "nor/mtd%d_%s.bin" % (num, safe)
+            with open(os.path.join(outdir, fname), "wb") as f:
+                f.write(blob)
+            manifest["partitions"].append(
+                {"dev": "nor", "name": name, "size": size, "erase": 0x1000, "file": fname,
+                 "sha256": hashlib.sha256(blob).hexdigest(), "md5": hashlib.md5(blob).hexdigest(),
+                 "kind": "nor", "nor_start": start})
+            say("  %-14s %7.2f MiB, verified" % (name, size / 1048576.0))
+
+        # eMMC: the GPT (LBA 0..33), then each firmware partition.
+        if is_emmc(model):
+            regions = [("emmc-gpt.bin", "gpt", 0, 34, 0)]
+            keep = set(d.get("slot0_parts", ())) | set(d.get("slot1_parts", ())) | {"panicdump"}
+            for num, name, lba, blocks in _mmc_parts(mmc):
+                if name in keep:
+                    regions.append(("emmc-p%d_%s.bin" % (num, name), name, lba, blocks, num))
+            for fname, name, lba, blocks, num in regions:
+                total = blocks * 512
+                sha = hashlib.sha256()
+                md5 = hashlib.md5()
+                with open(os.path.join(outdir, fname), "wb") as f, \
+                        Heartbeat("%s (%d MiB)" % (name, total >> 20), 12):
+                    for _off, chunk in uboot_read_region(
+                            con, sink,
+                            lambda o, n, lba=lba: "mmc read 0x%x 0x%x 0x%x"
+                                                  % (UBOOT_LOAD, lba + o // 512, n // 512),
+                            total, "e.bin", name):
+                        f.write(chunk)
+                        sha.update(chunk)
+                        md5.update(chunk)
+                entry = {"dev": "mmcblk0p%d" % num if num else "mmcblk0", "name": name, "size": total,
+                         "erase": 512, "file": fname, "sha256": sha.hexdigest(), "md5": md5.hexdigest()}
+                if num:
+                    entry.update({"kind": "emmc", "num": num, "start": lba, "blocks": blocks})
+                manifest["partitions"].append(entry)
+                say("  %-14s %7.2f MiB, verified" % (name, total / 1048576.0))
+    finally:
+        sink.close()
+
+    with open(os.path.join(outdir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+    with open(os.path.join(outdir, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("%s  %s\n" % (hashlib.sha256(nor).hexdigest(), "nor-full.bin"))
+        for p in manifest["partitions"]:
+            f.write("%s  %s\n" % (p["sha256"], p["file"]))
+    total_mb = sum(p["size"] for p in manifest["partitions"]) / 1048576.0
+    say("Saved %d partitions, %.1f MiB, every chunk matched the AP's crc32."
+        % (len(manifest["partitions"]), total_mb))
+    return manifest
+
+
+def serial_uboot_run(con, run, model, env, env_text, mac, pc_ip, ap_ip, a, interactive):
+    """The whole console run for a model with no OpenWrt build but a boot loader
+    that can read its own flash (uboot_backup): save the firmware, or nothing.
+    Installing is refused -- there is no image."""
+    global PURPOSE, THIS_RUN
+    THIS_RUN = run
+    mdl = MODELS[model]
+    if a.install:
+        con.write("reset\r")
+        die("there is no OpenWrt build for the %s yet, so it cannot be installed.\n"
+            "Its own firmware can be saved from the boot loader meanwhile:\n"
+            "  python %s --serial %s --backup-only"
+            % (mdl["name"], os.path.basename(sys.argv[0]) or "arista-field.py", a.serial),
+            hint="Nothing was changed; the AP is starting its own firmware again.")
+    if not a.backup_only and interactive:
+        tell("")
+        tell("There is no OpenWrt build for the %s yet, so it cannot be installed." % mdl["name"])
+        tell("Its own firmware can be saved from the boot loader (this changes nothing on it).")
+        tell("")
+        opts = [("backup", "Save this AP's own firmware to this PC (changes nothing)"),
+                ("stop", "Nothing; leave it as it is")]
+        for i, (_, t) in enumerate(opts, 1):
+            tell("  %2d  %s" % (i, t))
+        tell("")
+        action = None
+        while action is None:
+            ans = ask("Choice [1-%d]: " % len(opts), "--backup-only").strip().lower()
+            if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                action = opts[int(ans) - 1][0]
+            elif ans in ("q", ""):
+                action = "stop"
+    else:
+        action = "backup" if a.backup_only else None
+        if action is None:
+            con.write("reset\r")
+            die("say what to do: --backup-only (the %s has no OpenWrt build to install)." % mdl["name"])
+    if action == "stop":
+        con.write("reset\r")
+        tell("")
+        tell("Nothing was changed; the AP is starting its own firmware again.")
+        return
+    PURPOSE = "install"
+    if not a.yes:
+        tell("")
+        tell("Ready to save this %s's own firmware to this PC, from the boot loader." % mdl["name"])
+        tell("")
+        tell("  - Nothing on the AP is written; it reads its own flash and this PC receives it.")
+        tell("  - The boot loader's settings are not saved (setenv only).")
+        tell("  - Keep the AP powered and its network cable on this PC's network.")
+        if os.name == "nt":
+            tell("  - If Windows asks whether Python may accept connections, allow it.")
+        tell("")
+        if not confirm("Go ahead?"):
+            con.write("reset\r")
+            tell("Nothing was changed.")
+            return
+    run.yes = a.yes = True
+    outdir = a.backup_dir or os.path.join(BACKUPS, "%s-%s" % (model, (mac or "").replace(":", "")),
+                                          time.strftime("%Y%m%d-%H%M%S"))
+    phase("Saving the firmware from the boot loader")
+    serial_uboot_backup(con, run, model, env, env_text, mac, pc_ip, ap_ip, outdir)
+    con.write("reset\r")
+    tell("")
+    tell("Done.  This %s's own firmware is saved in" % mdl["name"])
+    tell("  %s" % outdir)
+    tell("and the AP is starting its own firmware again.  Nothing on the AP was written.")
+    tell("To share only Arista's firmware from it (no settings or keys), for looking into:")
+    tell("  python arista-field.py --extract-firmware \"%s\"" % outdir)
+    report_writes(run)
+    tell("  Log:   %s" % log_path())
+
+
 def serial_refused(con, run, model, mac, prefix, interactive, mk):
     """U-Boot refused the installer (Arista 22's boot loader, secure boot on).
     Say so; then, if the AP's other slot holds an older build, offer Arista's
@@ -6100,7 +6484,13 @@ def serial_main(a, run, interactive):
     mdl = MODELS[model]
     mac = _norm_mac(env.get("ethaddr"))
     tell("     a %s%s" % (mdl["name"], (", boot loader MAC " + mac) if mac else ""))
-    if mdl.get("no_image") or not field_install(model):
+    if not field_install(model):
+        refuse_unsupported(model)
+    if mdl.get("no_image"):
+        # No OpenWrt build: a loader that reads its own flash can still be saved
+        # (serial_uboot_run); anything else is refused.
+        if mdl.get("uboot_backup"):
+            return serial_uboot_run(con, run, model, env, env_text, mac, pc_ip, ap_ip, a, interactive)
         refuse_unsupported(model)
     action = "backup" if a.backup_only else "install" if a.install else None
     if action == "install" and not SERIAL_INSTALL:
