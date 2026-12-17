@@ -84,6 +84,7 @@ page or with `sysupgrade`, or run this tool again and it offers the update.
 |---|---|
 | C-230 | installed and put back to Arista on a unit, twice each |
 | C-260 | installed and put back on a unit (Arista 11.0.1); the way in is confirmed on 16.1.0 |
+| C-250 | the C-260's board with two 2.5 GbE ports; installed on a unit (Arista 18.0.0) with the C-260's installer from OpenWrt started in memory; this tool has not run on one yet |
 | C-360 | installed on a unit (Arista 20.0.0); putting Arista back with the tool has not been run on one yet |
 | C-460 | installed and put back on a unit (Arista 18.2.0) |
 | W-118 | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |

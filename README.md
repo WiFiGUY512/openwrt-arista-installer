@@ -1,6 +1,6 @@
 # OpenWrt for Arista access points
 
-OpenWrt for the Arista C-130, C-200, C-230, C-260, C-360, C-460, O-105, W-118
+OpenWrt for the Arista C-130, C-200, C-230, C-250, C-260, C-360, C-460, O-105, W-118
 and W-318 Wi-Fi access points: the built images, and an installer that puts them
 on an AP over the network. Not affiliated with Arista Networks. Installing
 replaces part of the AP's firmware, at your own risk; the installer saves the
@@ -48,7 +48,7 @@ will see, what it needs, and what to do if it stops.
 
 | OpenWrt target | Models |
 |---|---|
-| qualcommax / ipq807x | C-230, C-260, C-360 |
+| qualcommax / ipq807x | C-230, C-250, C-260, C-360 |
 | qualcommax / ipq60xx | C-200, W-318 |
 | qualcommbe / ipq95xx | C-460 |
 | ipq40xx | O-105, W-118 |

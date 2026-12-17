@@ -995,6 +995,31 @@ MODELS = {
         # warns, and the backup taken first is what makes that recoverable.
         "pri_note": "Arista usually runs a C-260 from slot 1 (pri=1).",
     },
+    "c250": {
+        # The C-260's board (HK01, same flash map, radios, LEDs, Bluetooth and
+        # PoE pins) with two QCA8081 2.5G PHYs: the C-260's images recipe, its
+        # RAM installer (arista-c260-install knows arista,c-250) and its
+        # partitions.  Read on a lent unit (Arista 18.0.0-176.12, 2026-12-15):
+        # the same 26 partitions as the C-260, slot 1 an older Arista.  Its
+        # board id is the C-260's (0x8010000), so on the serial path the tool
+        # asks which of the two it is (or takes --model c250).
+        "name": "C-250",
+        "target": "qualcommax/ipq807x",
+        "device": "arista_c-250",
+        "fit_cfg": "config@hk01",
+        "installer": "arista-c260-install",
+        "slot0": ("rootfs", "ubi"),
+        "slot1": ("rootfs_1",),
+        "appsblenv": ("0:APPSBLENV", "appsblenv"),
+        "need_nor": ("0:HLOS_1",),
+        "need_env": ("bootcmd", "ba0", "ba1", "ubootscript"),
+        "nor_total": 32 * 1024 * 1024,
+        "slot_size": 0x10000000,
+        # The one unit read ran Arista from slot 0 (pri=0): the installer warns,
+        # and the backup taken first is what makes that recoverable.
+        "pri_note": "Arista calls slot 0 its primary on this unit (as on the one C-250 read), "
+                    "so the system that runs now is the one the install replaces.",
+    },
     "w318": {
         "name": "W-318",
         "target": "qualcommax/ipq60xx",
@@ -5431,9 +5456,11 @@ UBOOT_PROMPT_LINE = re.compile(r"(?m)^\s*(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=
 # The board id U-Boot keeps in its environment, read off each model's units.
 # Two pairs share one: the C-200 and W-318 (both cp01-c3) and the W-118 and
 # O-105 (both IPQ4019 dk boards); serial_model() tells those apart.  The
-# C-360's was seen on one unit only.
+# C-260 and C-250 share hk01's too, and nothing in their environments tells
+# them apart: the tool asks, or takes --model.  The C-360's was seen on one
+# unit only.
 MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
-           0x8010000: ("c260",), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
+           0x8010000: ("c260", "c250"), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
            0x8050c01: ("c460",)}
 OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
 # Both have run on a unit through its console (a C-360, 2026-12-02): saving the
