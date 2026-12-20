@@ -1,6 +1,6 @@
 # Status
 
-Generated 2026-12-18 22:50 UTC from the releases, the field updater, the OpenWrt pull
+Generated 2026-12-20 20:43 UTC from the releases, the field updater, the OpenWrt pull
 requests and the port's bug ledger. Every build here is OpenWrt main
 (Linux 6.18) with this port's patches (155 of them in build 274).
 
@@ -8,13 +8,12 @@ requests and the port's bug ledger. Every build here is OpenWrt main
 
 | | Progress | |
 |---|---|---|
-| Models with a stable (non-test) build | `█████████░` 90% | 9 of 10; the C-250 has testing builds only |
 | Field installs proven on real units | `█████████░` 90% | 9 of 10: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
 | Device support submitted to OpenWrt | `██████░░░░` 60% | 6 of 10 pull requests; the C-130 is another author's device |
 | Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 10; the pull requests are waiting for review |
-| Known issues resolved | `███████░░░` 74% | 200 of 269 in the port's bug ledger ([below](#known-issues)) |
+| Known issues resolved | `███████░░░` 73% | 200 of 273 in the port's bug ledger ([below](#known-issues)) |
 
-Done for all 10 models (C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460): published images and a field-updater install with no console.
+Done for all 10 models (C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460): published images, a stable (non-test) build and a field-updater install with no console.
 
 ## Published builds
 
@@ -25,8 +24,8 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 
 | Build | Released (UTC) | Channel | Models | What it brought |
 |---|---|---|---|---|
-| **[274](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-274-g611f42c)** | 2026-12-17 | testing | C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | A new model, the Arista C-250 (the C-260's board with two 2.5 GbE ports): all three radios with Arista's board data from the AP's own Arista system, airscan on its scan radio, Bluetooth, Arista's PoE power policy; installs as the C-260 does. All ten models. |
-| **[271](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-271-g810ffc1)** | 2026-12-14 | **stable** | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | nine models; newer OpenWrt base; radios recover from firmware crashes under load; C-460 channel-switch fix |
+| **[274](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-274-g611f42c)** | 2026-12-17 | **stable** | C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | A new model, the Arista C-250 (the C-260's board with two 2.5 GbE ports): all three radios with Arista's board data from the AP's own Arista system, airscan on its scan radio, Bluetooth, Arista's PoE power policy; installs as the C-260 does. All ten models. |
+| [271](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-271-g810ffc1) | 2026-12-14 | stable, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | nine models; newer OpenWrt base; radios recover from firmware crashes under load; C-460 channel-switch fix |
 | [270](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-270-g6399972) | 2026-12-14 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | all nine models; the C-260 installs over Arista 8.9.0; logread and apk fixes |
 | [267](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-267-gd0531e1) | 2026-12-09 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | all nine models; Wi-Fi 6 radios recover from a firmware crash under load |
 | [265](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-265-g479f65f) | 2026-12-09 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | all nine models; Wi-Fi 7 radios recover from a firmware crash under load |
@@ -35,9 +34,9 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 | [257](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-257-g5d5fb7f) | 2026-12-04 | testing, replaced by 274 | W-318, C-200 | Arista W-318 and C-200: no radio-wide pauses after an unanswered uplink trigger |
 | [256](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-256-g9386bbb) | 2026-11-30 | testing, replaced by 274 | C-130 | Arista C-130 with its own QCA9994 board data, on OpenWrt main of 2026-11-29 |
 | [255](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-255-g2b76dc0) | 2026-11-30 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, O-105 | seven models on OpenWrt main of 2026-11-29 (Linux 6.18.64); lower latency under load on the ath11k models |
-| [249](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-249-g6594f59) | 2026-11-29 | stable, replaced by 271, first public release | W-118, O-105 | W-118 and O-105 images only: the Ethernet receive work spread over all four cores on Linux 6.18 (upload +26 % on an O-105, download unchanged). |
-| [247](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-247-gbf42a94) | 2026-11-28 | stable, replaced by 271, first public release | C-460 | A new model, the Arista C-460 (IPQ9574 Wi-Fi 7: three QCN9224 radios on Qualcomm's newest public firmware, a QCN9074 scan radio, 10G Ethernet on all four cores), C-460 images only; installs over the network from Arista's firmware with a kexec RAM installer. |
-| [239](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-239-g4663d56) | 2026-11-27 | stable, replaced by 271, first public release | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 | All eight models in one build for the first time; lower latency under load on the 802.11ax radios (airtime queue limits, queue memory by channel width); the C-200 and W-318 IPQ6018 radios on Qualcomm's newer public firmware (02409) without its shutdown crash; the W-318's 6 GHz radio on Qualcomm's public firmware; a 6 GHz AP keeps its power; broadcasts after a channel switch; logread no longer hangs; replaces -159, -219 and -226. |
+| [249](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-249-g6594f59) | 2026-11-29 | stable, replaced by 274, first public release | W-118, O-105 | W-118 and O-105 images only: the Ethernet receive work spread over all four cores on Linux 6.18 (upload +26 % on an O-105, download unchanged). |
+| [247](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-247-gbf42a94) | 2026-11-28 | stable, replaced by 274, first public release | C-460 | A new model, the Arista C-460 (IPQ9574 Wi-Fi 7: three QCN9224 radios on Qualcomm's newest public firmware, a QCN9074 scan radio, 10G Ethernet on all four cores), C-460 images only; installs over the network from Arista's firmware with a kexec RAM installer. |
+| [239](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-239-g4663d56) | 2026-11-27 | stable, replaced by 274, first public release | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105 | All eight models in one build for the first time; lower latency under load on the 802.11ax radios (airtime queue limits, queue memory by channel width); the C-200 and W-318 IPQ6018 radios on Qualcomm's newer public firmware (02409) without its shutdown crash; the W-318's 6 GHz radio on Qualcomm's public firmware; a 6 GHz AP keeps its power; broadcasts after a channel switch; logread no longer hangs; replaces -159, -219 and -226. |
 | [226](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-226-g9d492d0) | 2026-11-23 | testing, replaced by 274 | O-105 | Arista O-105: Bluetooth starts (its first-start copy of Arista's chip settings ran out of memory on -225), both LAN LEDs light by link again (a first-boot LED name migration broke them); replaces -225. |
 | [225](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-225-gcb1f325) | 2026-11-23 | testing, replaced by 274 | O-105 | A new model, the Arista O-105 (IPQ4019; Tomasz Maciej Nowak's O-105E work as the base), O-105 images only: both radios on Qualcomm's firmware, Bluetooth with Arista's chip settings from the AP's own Arista system, the LEDs as Arista's. |
 | [219](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-219-g0f0ca5c) | 2026-11-22 | testing, replaced by 274 | C-130 | Arista C-130: Qualcomm's newest public firmware on all three radios (512 clients a radio; the scan radio hears every network around), other APs' beacons at the level they are heard, Arista's PoE power policy. |
@@ -61,24 +60,24 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 | [61](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-61-gefd854b) | 2026-10-29 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118 | 5 GHz keeps its speed after a channel change (C-360, C-260: it fell to a tenth after automatic channel moves). The C-360's QCN9072 offers both its streams. Images name their build. `dfs-look` works again. |
 | [55](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-55-g876a7de) | 2026-10-28 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118 | Faster client joins on networks without PMF. 5 GHz starts outside DFS channels; `dfs-look` moves it to DFS later only where that is clearly better. A disabled radio no longer changes the country. RADIUS accounting sent once. No fake noise floor from the C-360's QCN9074/QCN9072 cards. HT/VHT on those cards' 5 GHz. |
 | [46](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-46-g704bd6a) | 2026-10-28 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118 | Daemons survive a ubusd restart. airscan probes far less. A sysupgrade's final reboot is watched. First W-118 images. |
-| [42](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-42-g4949f0e) | 2026-10-26 | stable, replaced by 271 | C-230, C-260, C-360, W-318 | First C-360 and W-318 images. ath11k noise-floor, beacon-stats and monitor-mode fixes. |
-| [41](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-41-gb4ecbba) | 2026-10-25 | stable, replaced by 271 | C-230, C-260 | Installer files (RAM installer, factory image, checksums) for both. |
-| [40](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-40-g2a240ea) | 2026-10-25 | stable, replaced by 271 | C-230, C-260 | First build on OpenWrt main (sysupgrade images only). |
+| [42](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-42-g4949f0e) | 2026-10-26 | stable, replaced by 274 | C-230, C-260, C-360, W-318 | First C-360 and W-318 images. ath11k noise-floor, beacon-stats and monitor-mode fixes. |
+| [41](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-41-gb4ecbba) | 2026-10-25 | stable, replaced by 274 | C-230, C-260 | Installer files (RAM installer, factory image, checksums) for both. |
+| [40](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-40-g2a240ea) | 2026-10-25 | stable, replaced by 274 | C-230, C-260 | First build on OpenWrt main (sysupgrade images only). |
 
 ## By model
 
 | Model | OpenWrt target | Stable build | Testing build | Field updater | OpenWrt pull request |
 |---|---|---|---|---|---|
-| C-230 | qualcommax/ipq807x | 271 | 274 | install and revert, proven | [#26136](https://github.com/openwrt/openwrt/pull/26136) (open) |
-| C-260 | qualcommax/ipq807x | 271 | 274 | install and revert, proven | [#25937](https://github.com/openwrt/openwrt/pull/25937) (open) |
-| C-250 | qualcommax/ipq807x | none yet | 274 | install and revert, code-ready, not yet run on a unit | none yet |
-| C-360 | qualcommax/ipq807x | 271 | 274 | install proven; revert code-ready | [#25941](https://github.com/openwrt/openwrt/pull/25941) (open) |
-| W-318 | qualcommax/ipq60xx | 271 | 274 | install and revert, proven | [#25947](https://github.com/openwrt/openwrt/pull/25947) (open) |
-| W-118 | ipq40xx/generic | 271 | 274 | install and revert, proven | [#26028](https://github.com/openwrt/openwrt/pull/26028) (open) |
-| C-200 | qualcommax/ipq60xx | 271 | 274 | install proven; revert code-ready | [#26410](https://github.com/openwrt/openwrt/pull/26410) (open) |
-| C-130 | ipq806x/generic | 271 | 274 | install proven; revert code-ready | Tomasz Maciej Nowak's device, not yet in OpenWrt |
-| O-105 | ipq40xx/generic | 271 | 274 | install and revert, proven | none yet |
-| C-460 | qualcommbe/ipq95xx | 271 | 274 | install and revert, proven | none yet |
+| C-230 | qualcommax/ipq807x | 274 | 274 | install and revert, proven | [#26136](https://github.com/openwrt/openwrt/pull/26136) (open) |
+| C-260 | qualcommax/ipq807x | 274 | 274 | install and revert, proven | [#25937](https://github.com/openwrt/openwrt/pull/25937) (open) |
+| C-250 | qualcommax/ipq807x | 274 | 274 | install and revert, code-ready, not yet run on a unit | none yet |
+| C-360 | qualcommax/ipq807x | 274 | 274 | install proven; revert code-ready | [#25941](https://github.com/openwrt/openwrt/pull/25941) (open) |
+| W-318 | qualcommax/ipq60xx | 274 | 274 | install and revert, proven | [#25947](https://github.com/openwrt/openwrt/pull/25947) (open) |
+| W-118 | ipq40xx/generic | 274 | 274 | install and revert, proven | [#26028](https://github.com/openwrt/openwrt/pull/26028) (open) |
+| C-200 | qualcommax/ipq60xx | 274 | 274 | install proven; revert code-ready | [#26410](https://github.com/openwrt/openwrt/pull/26410) (open) |
+| C-130 | ipq806x/generic | 274 | 274 | install proven; revert code-ready | Tomasz Maciej Nowak's device, not yet in OpenWrt |
+| O-105 | ipq40xx/generic | 274 | 274 | install and revert, proven | none yet |
+| C-460 | qualcommbe/ipq95xx | 274 | 274 | install and revert, proven | none yet |
 
 ## The field updater: `arista-field.py`
 
@@ -87,8 +86,7 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 then installs OpenWrt or puts Arista's firmware back.
 
 - **Stable channel** (default): the newest non-test release that carries the
-  AP's model. Today that is build 271.
-  A model with no stable build yet gets its newest testing build instead (the C-250).
+  AP's model. Today that is build 274.
 - **Testing channel** (`--channel testing`): pre-releases too. Today that is
   build 274.
 - A run in a terminal asks which build to install: `stable`, `latest`, or a
@@ -125,9 +123,9 @@ anything Arista worked around instead of fixing.
 |---|---:|
 | Fixed in published images | 153 |
 | Closed: a hardware or firmware limit, by design, or not this port's to fix | 47 |
-| Open: seen on OpenWrt, or being worked on | 56 |
+| Open: seen on OpenWrt, or being worked on | 60 |
 | Open: suspected only, from Arista's own workarounds and public release notes, not yet seen on OpenWrt | 13 |
-| **Total** | **269** |
+| **Total** | **273** |
 
 Limits worth knowing before you install:
 
