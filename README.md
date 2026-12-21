@@ -44,6 +44,25 @@ will see, what it needs, and what to do if it stops.
 > [install/README.md](install/README.md#arista-firmware-22-and-later). What
 > that means for reusing these APs: [ARISTA-22-AND-REUSE.md](ARISTA-22-AND-REUSE.md).
 
+## After the install: run them as one Wi-Fi system
+
+Each AP is now an ordinary OpenWrt device, set up one at a time in its own web
+page. To run several together, use [Aeolus](https://github.com/WiFiGUY512/aeolus),
+a free manager for OpenWrt access points made alongside this port. With it you
+get the same networks on every AP, roaming between them, channels and power
+planned by the APs, and a view of every client: how it joined and why it left.
+
+- It runs on this port and on stock OpenWrt 25.12, so Aristas and other OpenWrt
+  APs can share one fleet.
+- On the C-360 and C-260, the third radio becomes a scan radio. It tests each
+  network the way a client would and surveys the air, without taking a serving
+  radio off its channel.
+- No cloud and no license. The manager runs on a small Linux host or a Proxmox
+  container on your own network, and the APs keep serving Wi-Fi if it is down.
+
+[Try the demo](https://wifiguy512.github.io/aeolus/tour.html) in a browser, or
+follow the [quick start](https://wifiguy512.github.io/aeolus/guide.html).
+
 ## Models
 
 | OpenWrt target | Models |

@@ -78,6 +78,10 @@ the end by itself.
 From then on the AP is an ordinary OpenWrt device: update it from its own web
 page or with `sysupgrade`, or run this tool again and it offers the update.
 
+To run several of these APs as one Wi-Fi system, with shared networks, roaming
+and a view of every client, see [Aeolus](https://github.com/WiFiGUY512/aeolus)
+([demo](https://wifiguy512.github.io/aeolus/tour.html)).
+
 ## Which models
 
 | Model | What has been tried on a unit |
