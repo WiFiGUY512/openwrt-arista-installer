@@ -1,6 +1,6 @@
 # Status
 
-Generated 2026-12-20 20:43 UTC from the releases, the field updater, the OpenWrt pull
+Generated 2026-12-22 08:15 UTC from the releases, the field updater, the OpenWrt pull
 requests and the port's bug ledger. Every build here is OpenWrt main
 (Linux 6.18) with this port's patches (155 of them in build 274).
 
@@ -8,22 +8,24 @@ requests and the port's bug ledger. Every build here is OpenWrt main
 
 | | Progress | |
 |---|---|---|
-| Field installs proven on real units | `█████████░` 90% | 9 of 10: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
-| Device support submitted to OpenWrt | `██████░░░░` 60% | 6 of 10 pull requests; the C-130 is another author's device |
-| Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 10; the pull requests are waiting for review |
+| Models with a stable (non-test) build | `█████████░` 91% | 10 of 11; the O-435 has testing builds only |
+| Field installs proven on real units | `████████░░` 82% | 9 of 11: C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 |
+| Device support submitted to OpenWrt | `██████░░░░` 55% | 6 of 11 pull requests; the C-130 is another author's device |
+| Device support merged into OpenWrt | `░░░░░░░░░░` 0% | 0 of 11; the pull requests are waiting for review |
 | Known issues resolved | `███████░░░` 73% | 200 of 273 in the port's bug ledger ([below](#known-issues)) |
 
-Done for all 10 models (C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460): published images, a stable (non-test) build and a field-updater install with no console.
+Done for all 11 models (C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460, O-435): published images and the code for a field-updater install with no console.
 
 ## Published builds
 
-The build number is the middle of the tag: `v2026.10.17.1-274-g611f42c` is build **274**, the
-274th port commit after release v2026.10.17.1, from port commit `611f42c`.
+The build number is the middle of the tag: `v2026.10.17.1-278-g697bc2a` is build **278**, the
+278th port commit after release v2026.10.17.1, from port commit `697bc2a`.
 From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 /etc/openwrt_release` ends in `(arista <tag>)`, as does LuCI's firmware version.
 
 | Build | Released (UTC) | Channel | Models | What it brought |
 |---|---|---|---|---|
+| **[278](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-278-g697bc2a)** | 2026-12-22 | testing | O-435 | A new model, the Arista O-435 (outdoor Wi-Fi 7: IPQ5332 with two QCN9224 cards), O-435 images only, for testing: all three bands, both Ethernet ports, the LEDs and the reset button worked on test images run in memory on one unit; not yet installed on a unit. |
 | **[274](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-274-g611f42c)** | 2026-12-17 | **stable** | C-230, C-260, C-250, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | A new model, the Arista C-250 (the C-260's board with two 2.5 GbE ports): all three radios with Arista's board data from the AP's own Arista system, airscan on its scan radio, Bluetooth, Arista's PoE power policy; installs as the C-260 does. All ten models. |
 | [271](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-271-g810ffc1) | 2026-12-14 | stable, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | nine models; newer OpenWrt base; radios recover from firmware crashes under load; C-460 channel-switch fix |
 | [270](https://github.com/WiFiGUY512/openwrt-arista-installer/releases/tag/v2026.10.17.1-270-g6399972) | 2026-12-14 | testing, replaced by 274 | C-230, C-260, C-360, W-318, W-118, C-200, C-130, O-105, C-460 | all nine models; the C-260 installs over Arista 8.9.0; logread and apk fixes |
@@ -78,6 +80,7 @@ From build 57 on, a unit names its build: `grep DISTRIB_DESCRIPTION
 | C-130 | ipq806x/generic | 274 | 274 | install proven; revert code-ready | Tomasz Maciej Nowak's device, not yet in OpenWrt |
 | O-105 | ipq40xx/generic | 274 | 274 | install and revert, proven | none yet |
 | C-460 | qualcommbe/ipq95xx | 274 | 274 | install and revert, proven | none yet |
+| O-435 | qualcommbe/ipq53xx | none yet | 278 | install and revert, code-ready, not yet run on a unit | none yet |
 
 ## The field updater: `arista-field.py`
 
@@ -87,8 +90,9 @@ then installs OpenWrt or puts Arista's firmware back.
 
 - **Stable channel** (default): the newest non-test release that carries the
   AP's model. Today that is build 274.
+  A model with no stable build yet gets its newest testing build instead (the O-435).
 - **Testing channel** (`--channel testing`): pre-releases too. Today that is
-  build 274.
+  build 274 (build 278 for the O-435).
 - A run in a terminal asks which build to install: `stable`, `latest`, or a
   build number. `--tag`, `--channel`, `--yes` and `--offline` skip the question.
 - It boots the FIT configuration it finds in the image rather than a fixed
@@ -107,6 +111,7 @@ then installs OpenWrt or puts Arista's firmware back.
 | C-130 | ✅ | ✅ | ✅ | ✅ | install over the network from Arista's firmware, unattended (2026-11-16); the tool's way home not yet run on a unit |
 | O-105 | ✅ | ✅ | ✅ | ✅ | installed from Arista 8.8.2 with the tool (build 226) and switched back to Arista with it, on a unit, 2026-11-23 |
 | C-460 | ✅ | ✅ | ✅ | ✅ | install over the network from Arista's firmware (RAM installer by kexec), twice, and back to Arista's firmware with the tool (2026-11-13) |
+| O-435 | ✅ | ✅ | ✅ | ✅ | not yet; code-ready |
 
 ## Upstream
 
