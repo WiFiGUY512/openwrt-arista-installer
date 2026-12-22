@@ -1410,6 +1410,71 @@ MODELS = {
         "pri_note": "Arista runs a C-460 from slot 0 (pri=0): the install replaces "
                     "the system that runs now.",
     },
+    "o435": {
+        "name": "O-435",
+        "target": "qualcommbe/ipq53xx",
+        "device": "arista_o-435",
+        # The C-460's storage and boot on an IPQ5332: the same GPT slots, the
+        # same U-Boot branch (2016.01-02766 on Arista 19), the same boot
+        # command and fdt_high.  Every RAM boot of the bring-up (2026-12-07 to
+        # 12-22) loaded the FIT at 0x44000000 and took its default config.
+        "fit_cfg": "config@1",
+        "load_addr": "0x44000000",
+        "storage": "emmc",
+        "image": "sysupgrade",
+        "emmc_disk": "mmcblk0",
+        # As U-Boot's 'mmc part' read them on a unit (Arista 19.0.0, 2026-12-04):
+        # the C-460's numbers, starts and sizes.
+        "emmc_parts": (("0:HLOS", 1, 34, 65536),
+                       ("0:HLOS_1", 2, None, 65536),
+                       ("rootfs", 3, None, 1572864),
+                       ("rootfs_1", 4, None, 1572864),
+                       ("rootfs_data", 5, None, 1572864),
+                       ("rootfs_data_1", 6, None, 1572864)),
+        "slot0_parts": ("0:HLOS", "rootfs", "rootfs_data"),
+        "slot1_parts": ("0:HLOS_1", "rootfs_1", "rootfs_data_1"),
+        "overlay_part": "rootfs_data",
+        "appsblenv": ("0:APPSBLENV", "0:appsblenv"),
+        "need_env": ("bootcmd", "ubootscript", "default_bootargs", "pri"),
+        # 21 NOR partitions (W25Q256JW).
+        "nor_total": 32 * 1024 * 1024,
+        "stock_bootcmd": "run ubootscript;",
+        "fdt_high": None,
+        # Its U-Boot fetched every RAM image of the bring-up at the first try
+        # once the switch port was forwarding; the C-460's wide window costs
+        # nothing on a link that is up.
+        "netretry": None,
+        "net_settle": 12,
+        "net_tries": 12,
+        "retry_sleep": 8,
+        "net_helper": True,
+        # The RAM installer from Arista's firmware by kexec, with the C-460's
+        # helper files: Arista 19's kernel is the same 5.4.213 with the same
+        # vermagic and no module versions (its 123 modules read 2026-12-22).
+        # The workarounds are the C-460's, plus DMA off the I2C-QUP of the LED
+        # expander (the same BAM as SPI); not yet run on an O-435.
+        "ram_boot": "kexec",
+        "kexec_files": "c460",
+        "openwrt_ram_boot": "slot0",
+        "kexec": {
+            "disable": ("/remoteproc",),
+            "no_dma": ("qcom,spi-qup-v2.2.1", "qcom,i2c-qup-v2.2.1"),
+            "no_cqe": ("qcom,sdhci-msm-v5",),
+            "cmdline": "console=ttyMSM0,115200n8 earlycon maxcpus=1 "
+                       "module_blacklist=mhi,ath11k_pci,ath12k,ath12k_wifi7 "
+                       "sdhci.debug_quirks=0x12008068",
+        },
+        "install_env": (("owrt_args", "console=ttyMSM0,115200n8 rootwait panic=10"),
+                        ("owrt_load", "mmc read 0x44000000 0x22 0x10000"),
+                        ("owrt_boot", "run owrt_load && bootm 0x44000000"),
+                        ("arista_boot", "setenv bootargs ${default_bootargs}; run ubootscript"),
+                        ("bootcmd", "setenv bootargs ${owrt_args}; run owrt_boot; run arista_boot"),
+                        ("pri", "1")),
+        "pri_note": "Arista runs an O-435 from slot 0 (pri=0): the install replaces "
+                    "the system that runs now.",
+        "unproven": "this tool has not installed an O-435 yet, nor started its RAM installer by "
+                    "kexec on one.  The steps are the C-460's, on the same storage and boot loader.",
+    },
 }
 
 
@@ -3207,6 +3272,12 @@ class FileServer:
 
 
 KEXEC_FILES = ("kexec_mod_arm64.ko", "kexec_mod.ko", "kexec")
+
+
+def kexec_files(model):
+    """The folder of kexec helpers a model uses: its own, or another model's
+    built for the same stock kernel (the O-435 uses the C-460's)."""
+    return MODELS[model].get("kexec_files", model)
 RAW_KEXEC = "https://raw.githubusercontent.com/%s/main/install/kexec/%%s/" % REPO
 
 
@@ -3214,12 +3285,12 @@ def ensure_kexec(run, model):
     """The three helper files a kexec model's RAM installer starts with: the
     ones next to this file, else fetched from the project's repository and
     checked against its SHA256SUMS.  Called before the AP is touched."""
-    kdir = getattr(run, "kexec_dir", None) or os.path.join(HERE, "kexec", model)
+    kdir = getattr(run, "kexec_dir", None) or os.path.join(HERE, "kexec", kexec_files(model))
     if all(os.path.isfile(os.path.join(kdir, n)) for n in KEXEC_FILES):
         run.kexec_dir = kdir
         return kdir
     name = MODELS[model]["name"]
-    base = RAW_KEXEC % model
+    base = RAW_KEXEC % kexec_files(model)
     try:
         with http_get(base + "SHA256SUMS") as r:
             sums = {}
@@ -3253,7 +3324,7 @@ def boot_installer_kexec(run, card, pc_ip, itb):
     global _REBOOTED
     mdl = MODELS[card["model"]]
     kx = mdl["kexec"]
-    kdir = getattr(run, "kexec_dir", None) or os.path.join(HERE, "kexec", card["model"])
+    kdir = getattr(run, "kexec_dir", None) or os.path.join(HERE, "kexec", kexec_files(card["model"]))
     bins = {n: os.path.join(kdir, n) for n in KEXEC_FILES}
     missing = [p for p in bins.values() if not os.path.isfile(p)]
     if missing:
@@ -5461,7 +5532,7 @@ UBOOT_PROMPT_LINE = re.compile(r"(?m)^\s*(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=
 # unit only.
 MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
            0x8010000: ("c260", "c250"), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
-           0x8050c01: ("c460",)}
+           0x8050c01: ("c460",), 0x8060001: ("o435",)}
 OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
 # Both have run on a unit through its console (a C-360, 2026-12-02): saving the
 # firmware in the morning, and in the evening a full install (backup, then build
