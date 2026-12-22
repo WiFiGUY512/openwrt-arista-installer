@@ -1,7 +1,7 @@
 # OpenWrt for Arista access points
 
-OpenWrt for the Arista C-130, C-200, C-230, C-250, C-260, C-360, C-460, O-105, W-118
-and W-318 Wi-Fi access points: the built images, and an installer that puts them
+OpenWrt for the Arista C-130, C-200, C-230, C-250, C-260, C-360, C-460, O-105, O-435,
+W-118 and W-318 Wi-Fi access points: the built images, and an installer that puts them
 on an AP over the network. Not affiliated with Arista Networks. Installing
 replaces part of the AP's firmware, at your own risk; the installer saves the
 AP's own firmware first and can put it back.
@@ -70,6 +70,7 @@ follow the [quick start](https://wifiguy512.github.io/aeolus/guide.html).
 | qualcommax / ipq807x | C-230, C-250, C-260, C-360 |
 | qualcommax / ipq60xx | C-200, W-318 |
 | qualcommbe / ipq95xx | C-460 |
+| qualcommbe / ipq53xx | O-435 (testing build only: not yet installed on a unit) |
 | ipq40xx | O-105, W-118 |
 | ipq806x | C-130 (and the WatchGuard AP420, the same AP under WatchGuard's name) |
 

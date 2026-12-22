@@ -91,7 +91,7 @@ and a view of every client, see [Aeolus](https://github.com/WiFiGUY512/aeolus)
 | C-250 | the C-260's board with two 2.5 GbE ports; installed on a unit (Arista 18.0.0) with the C-260's installer from OpenWrt started in memory; this tool has not run on one yet |
 | C-360 | installed on a unit (Arista 20.0.0); putting Arista back with the tool has not been run on one yet |
 | C-460 | installed and put back on a unit (Arista 18.2.0) |
-| O-435 | the C-460's storage and install on an IPQ5332; run in memory on a unit (Arista 19.0.0), not yet installed by this tool. Arista 22 must be downgraded to 20 or older first: its boot loader starts only firmware Arista signed |
+| O-435 | **testing build, not yet installed on a unit.** The C-460's storage and install on an IPQ5332; test images ran in memory on a unit (Arista 19.0.0). Arista 22 must be downgraded to 20 or older first. Read [its page](https://github.com/WiFiGUY512/openwrt-arista/blob/main/o435/README.md#installing) before you install, above all if the AP ever ran Arista 22 |
 | W-118 | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |
 | W-318 | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
 | C-200 | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |

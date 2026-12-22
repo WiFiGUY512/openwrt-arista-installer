@@ -1473,7 +1473,9 @@ MODELS = {
         "pri_note": "Arista runs an O-435 from slot 0 (pri=0): the install replaces "
                     "the system that runs now.",
         "unproven": "this tool has not installed an O-435 yet, nor started its RAM installer by "
-                    "kexec on one.  The steps are the C-460's, on the same storage and boot loader.",
+                    "kexec on one.  The steps are the C-460's, on the same storage and boot loader.  "
+                    "If this AP ever ran Arista 22, keep it off networks that reach Arista's cloud: "
+                    "the fallback slot may hold Arista 22, and an upgrade from there would shut OpenWrt out.",
     },
 }
 

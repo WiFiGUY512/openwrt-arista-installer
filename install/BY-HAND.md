@@ -20,6 +20,7 @@ model, and each model has its own page:
 | C-250 | the C-260's page, with the `arista_c-250` images | RJ-45 port, RS-232 |
 | C-360 | [c360/BY-HAND.md](https://github.com/WiFiGUY512/openwrt-arista/blob/main/c360/BY-HAND.md) | RJ-45 port, RS-232 |
 | C-460 | [c460/BY-HAND.md](https://github.com/WiFiGUY512/openwrt-arista/blob/main/c460/BY-HAND.md) | RJ-45 port, RS-232 |
+| O-435 | no page yet; use the installer | see [o435/README.md](https://github.com/WiFiGUY512/openwrt-arista/blob/main/o435/README.md) |
 | W-118 | [w118/BY-HAND.md](https://github.com/WiFiGUY512/openwrt-arista/blob/main/w118/BY-HAND.md) | a 3.3 V header inside the case |
 | W-318 | [w318/BY-HAND.md](https://github.com/WiFiGUY512/openwrt-arista/blob/main/w318/BY-HAND.md) | RJ-45 port, RS-232 |
 | C-130 | no page yet | |
