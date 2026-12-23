@@ -6,8 +6,7 @@ The C-330 is the W-318's twin -- the same IPQ6010, eMMC and 32 MiB NOR -- with
 two QCN9074 6 GHz cards in place of one, and a 2023 boot loader that is not
 gated.  It installs the same way: the image's own arista-c330-install script,
 run from the RAM system, writes the kernel to NOR 0:HLOS and the root to the
-eMMC, keeping Arista in slot 1 as the fallback.  (Its firmware backup straight
-from the boot loader over the serial console is checked in test-serial.py.)
+eMMC, keeping Arista in slot 1 as the fallback.
 """
 import importlib.util
 import os

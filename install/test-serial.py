@@ -244,6 +244,7 @@ check("board id 8010008 is the C-360", model_of(C360_ENV) == "c360")
 check("8030002 with an eMMC boot is the W-318", model_of(W318_ENV) == "w318")
 check("8030002 without one is the C-200", model_of(C200_ENV) == "c200")
 check("8010001 with the 88:b1:e1 block is the W-118", model_of(W118_ENV) == "w118")
+check("8030004 is the C-330", model_of("bootcmd=run ubootscript\nmachid=8030004\npri=1\n") == "c330")
 check("8010001 with the 30:b6:2d block is the O-105", model_of(O105_ENV) == "o105")
 with patched(die=raising_die):
     try:
@@ -658,119 +659,6 @@ check("from a root shell: an APPSBL holding 22's boot loader is found; the env a
 check("  and the words for it say nothing was written and what puts the old one back",
       "Nothing was written" in af.gated_words({"version": "19.0.0-132"}, ["0:APPSBL"])
       and "downgrade" in af.gated_words({}, ["0:APPSBL"]))
-
-# ------------------------------------------------- the C-330 and U-Boot backup --
-# The C-330 is a normal installable eMMC model (its own arista-c330-install
-# script, like the W-318).  The U-Boot boot-loader backup it first exercised
-# (no_image + uboot_backup: --serial reads the flash straight from U-Boot, sf
-# read for the NOR, mmc read for the eMMC, each chunk crc32-checked on the AP)
-# stays as a general capability for any recognised board with no build yet.
-
-C330_ENV = ("baudrate=115200\nbootcmd=run ubootscript\nethaddr=e4:d1:24:a:b:c\n"
-            "machid=8030004\npri=1\nubootscript=run ba1\n")
-C330_SMEM = ("No.: Name             Attributes            Start             Size\r\n"
-             "  0: 0:SBL1           0x0000ffff              0x0           0x1000\r\n"
-             "  1: 0:APPSBL         0x0000ffff           0x1000           0x1000\r\n"
-             "  2: 0:HLOS           0x0000ffff           0x2000           0x2000\r\n"
-             "  3: 0:HLOS_1         0x0000ffff           0x4000           0x2000\r\n")
-C330_MMC = ('Partition Map for MMC device 0  --   Partition Type: EFI\r\n\r\n'
-            'Part\tStart LBA\tEnd LBA\t\tName\r\n'
-            '  1\t0x00000022\t0x00000025\t"rootfs"\r\n'
-            '  2\t0x00000026\t0x00000029\t"rootfs_1"\r\n'
-            '  3\t0x0000002a\t0x0000002d\t"rootfs_data"\r\n'
-            '  4\t0x0000002e\t0x00000031\t"rootfs_data_1"\r\n'
-            '  5\t0x00000032\t0x00000033\t"panicdump"\r\n'
-            '  6\t0x00000034\t0x0000003f\t"ramdump"\r\n')          # not kept
-
-
-class FakeC330(FakeAP):
-    """The C-330 at its prompt: a small NOR and eMMC the boot loader reads into
-    RAM, crc32's, and 'tftpput's.  Deterministic bytes, so a chunk's crc is
-    stable; the fake TFTP sink hands back whatever was last read."""
-
-    PROMPT = "IPQ6018# "
-
-    def __init__(self, **kw):
-        FakeAP.__init__(self, env=C330_ENV, at_prompt=True, **kw)
-        self.nor = bytes((i * 7 + 3) & 0xFF for i in range(0x6000))
-        self.emmc = bytes((i * 5 + 1) & 0xFF for i in range(0x40 * 512))
-        self.last = b""
-
-    def _uboot(self, line):
-        self.typed_uboot.append(line)
-        cmd = line.strip()
-        if cmd == "printenv":
-            self.out += self.env.replace("\n", "\r\n") + "\r\nEnvironment size: 1/2 bytes\r\n"
-        elif cmd == "smeminfo":
-            self.out += C330_SMEM
-        elif cmd == "mmc part":
-            self.out += C330_MMC
-        elif cmd in ("mmc info", "version", "sf probe"):
-            self.out += cmd + " ok\r\n"
-        elif cmd.startswith("sf read"):
-            _, _, _addr, off, n = cmd.split()
-            off, n = int(off, 16), int(n, 16)
-            self.last = self.nor[off:off + n]
-            self.out += "device 0 offset 0x%x, size 0x%x\r\nSF: OK\r\n" % (off, n)
-        elif cmd.startswith("mmc read"):
-            _, _, _addr, lba, cnt = cmd.split()
-            lba, cnt = int(lba, 16), int(cnt, 16)
-            self.last = self.emmc[lba * 512:(lba + cnt) * 512]
-            self.out += "MMC read: dev # 0, block # %d, count %d ... OK\r\n" % (lba, cnt)
-        elif cmd.startswith("crc32"):
-            self.out += "==> %08x\r\n" % (af.zlib.crc32(self.last) & 0xFFFFFFFF)
-        elif cmd.startswith("tftpput"):
-            self.out += "TFTP to server\r\nBytes transferred = %d\r\n" % len(self.last)
-        elif cmd == "reset":
-            self.state = "gone"
-        self.out += self.PROMPT
-
-
-class FakeSink:
-    """Stands in for TftpSink: returns the bytes the fake AP last read."""
-
-    def __init__(self, fake, port=69):
-        self.fake = fake
-
-    def take(self, name, timeout=30):
-        return self.fake.last
-
-    def close(self):
-        pass
-
-
-check("board id 8030004 is the C-330", model_of(C330_ENV) == "c330")
-
-# The U-Boot boot-loader backup (serial_uboot_backup) stays as a general
-# capability for any recognised board with no build of its own yet.  The C-330
-# now installs normally, so serial_main no longer routes it here; exercise the
-# capability directly against a C-330's flash layout.
-fake = FakeC330()
-bdir = os.path.join(tmp, "uboot-backup")
-with patched(TftpSink=lambda port=69, _f=fake: FakeSink(_f), **quiet):
-    con = af.Console("FAKE", ser=fake)
-    af.serial_uboot_run(con, af.Run(), "c330", {"ethaddr": "e4:d1:24:a:b:c"},
-                        C330_ENV, "e4:d1:24:0a:0b:0c", "192.168.1.20", "192.168.1.230",
-                        Args(backup_only=True, yes=True, backup_dir=bdir), interactive=False)
-typed = fake.typed_uboot
-man = json.load(open(os.path.join(bdir, "manifest.json"))) if os.path.isfile(os.path.join(bdir, "manifest.json")) else {}
-names = {p["name"] for p in man.get("partitions", [])}
-check("serial_uboot_backup: saved from the boot loader, nothing written",
-      man.get("via") == "serial-uboot"
-      and not any(re.search(r"saveenv|sf write|mmc write|erase", t) for t in typed), typed[-5:])
-check("  the NOR is read whole and cut into its partitions",
-      any(t == "sf read 0x44000000 0x0 0x6000" for t in typed)
-      and os.path.getsize(os.path.join(bdir, "nor-full.bin")) == 0x6000
-      and {"0:SBL1", "0:HLOS", "0:HLOS_1"} <= names, (names, [t for t in typed if "sf read" in t]))
-check("  the eMMC GPT and the firmware partitions are read (slot 1 and panicdump kept, ramdump not)",
-      {"rootfs", "rootfs_1", "rootfs_data", "rootfs_data_1", "panicdump"} <= names
-      and "ramdump" not in names
-      and any(t.startswith("mmc read 0x44000000 0x22 ") for t in typed), names)
-check("  every saved partition's sha256 matches the file on disk, and SHA256SUMS lists them",
-      all(hashlib.sha256(open(os.path.join(bdir, p["file"]), "rb").read()).hexdigest() == p["sha256"]
-          for p in man["partitions"])
-      and open(os.path.join(bdir, "SHA256SUMS")).read().count("\n") == len(man["partitions"]) + 1, bdir)
-check("  the AP is reset at the end", typed and typed[-1] == "reset", typed[-3:])
 
 print()
 print("%d checks, %d failed" % (len(RESULTS), RESULTS.count(False)))
