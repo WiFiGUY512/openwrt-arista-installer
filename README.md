@@ -1,7 +1,7 @@
 # OpenWrt for Arista access points
 
-OpenWrt for the Arista C-130, C-200, C-230, C-260, C-360, C-460, O-105, W-118
-and W-318 Wi-Fi access points: the built images, and an installer that puts them
+OpenWrt for the Arista C-130, C-200, C-230, C-250, C-260, C-360, C-460, O-105, O-435,
+W-118 and W-318 Wi-Fi access points: the built images, and an installer that puts them
 on an AP over the network. Not affiliated with Arista Networks. Installing
 replaces part of the AP's firmware, at your own risk; the installer saves the
 AP's own firmware first and can put it back.
@@ -44,13 +44,33 @@ will see, what it needs, and what to do if it stops.
 > [install/README.md](install/README.md#arista-firmware-22-and-later). What
 > that means for reusing these APs: [ARISTA-22-AND-REUSE.md](ARISTA-22-AND-REUSE.md).
 
+## After the install: run them as one Wi-Fi system
+
+Each AP is now an ordinary OpenWrt device, set up one at a time in its own web
+page. To run several together, use [Aeolus](https://github.com/WiFiGUY512/aeolus),
+a free manager for OpenWrt access points made alongside this port. With it you
+get the same networks on every AP, roaming between them, channels and power
+planned by the APs, and a view of every client: how it joined and why it left.
+
+- It runs on this port and on stock OpenWrt 25.12, so Aristas and other OpenWrt
+  APs can share one fleet.
+- On the C-360 and C-260, the third radio becomes a scan radio. It tests each
+  network the way a client would and surveys the air, without taking a serving
+  radio off its channel.
+- No cloud and no license. The manager runs on a small Linux host or a Proxmox
+  container on your own network, and the APs keep serving Wi-Fi if it is down.
+
+[Try the demo](https://wifiguy512.github.io/aeolus/tour.html) in a browser, or
+follow the [quick start](https://wifiguy512.github.io/aeolus/guide.html).
+
 ## Models
 
 | OpenWrt target | Models |
 |---|---|
-| qualcommax / ipq807x | C-230, C-260, C-360 |
+| qualcommax / ipq807x | C-230, C-250, C-260, C-360 |
 | qualcommax / ipq60xx | C-200, W-318 |
 | qualcommbe / ipq95xx | C-460 |
+| qualcommbe / ipq53xx | O-435 (testing build only: not yet installed on a unit) |
 | ipq40xx | O-105, W-118 |
 | ipq806x | C-130 (and the WatchGuard AP420, the same AP under WatchGuard's name) |
 

@@ -78,14 +78,20 @@ the end by itself.
 From then on the AP is an ordinary OpenWrt device: update it from its own web
 page or with `sysupgrade`, or run this tool again and it offers the update.
 
+To run several of these APs as one Wi-Fi system, with shared networks, roaming
+and a view of every client, see [Aeolus](https://github.com/WiFiGUY512/aeolus)
+([demo](https://wifiguy512.github.io/aeolus/tour.html)).
+
 ## Which models
 
 | Model | What has been tried on a unit |
 |---|---|
 | C-230 | installed and put back to Arista on a unit, twice each |
 | C-260 | installed and put back on a unit (Arista 11.0.1); the way in is confirmed on 16.1.0 |
+| C-250 | the C-260's board with two 2.5 GbE ports; installed on a unit (Arista 18.0.0) with the C-260's installer from OpenWrt started in memory; this tool has not run on one yet |
 | C-360 | installed on a unit (Arista 20.0.0); putting Arista back with the tool has not been run on one yet |
 | C-460 | installed and put back on a unit (Arista 18.2.0) |
+| O-435 | **testing build, not yet installed on a unit.** The C-460's storage and install on an IPQ5332; test images ran in memory on a unit (Arista 19.0.0). Arista 22 must be downgraded to 20 or older first. Read [its page](https://github.com/WiFiGUY512/openwrt-arista/blob/main/o435/README.md#installing) before you install, above all if the AP ever ran Arista 22 |
 | W-118 | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |
 | W-318 | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
 | C-200 | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |
