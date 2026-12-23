@@ -155,6 +155,58 @@ check("a failed dry run stops before anything is written",
       and not run.env_writes and not run.flash_writes, died)
 ran, run, died = install(real_ok=False)
 check("a stopped install says so, and that Arista still boots", died and "slot 1" in died, died)
+check("a note before the question says the tool has not installed one", bool(M.get("unproven")))
+
+
+# --- back to Arista ----------------------------------------------------------
+
+def revert():
+    """Drive do_restore_bootcmd against an installed C-330's environment."""
+    sent = []
+    env = ("bootcmd=run owrt_boot; run arista_boot\npri=1\nsr=0\nubootscript=x\n"
+           "owrt_boot=sf probe\narista_boot=setenv bootargs\n"
+           "bootargs=console=ttyMSM0,115200n8 root=/dev/mmcblk0p1 rootwait panic=10\n")
+
+    def ssh_exec(con, cmd, timeout=0):
+        if cmd.startswith("printf"):
+            sent.append(cmd)
+            return "", 0
+        if cmd.startswith("fw_printenv bootcmd"):
+            return ("bootcmd=run ubootscript\n" if sent else "bootcmd=x\n"), 0
+        if cmd.startswith("fw_printenv"):
+            return env, 0
+        return "", 0
+
+    class Con:
+        def close(self):
+            pass
+
+    saved = (af.ssh_open, af.ssh_exec)
+    af.ssh_open = lambda *a, **k: Con()
+    af.ssh_exec = ssh_exec
+    run = Run()
+    try:
+        af.do_restore_bootcmd(run, {"ip": "192.0.2.9"}, M)
+    finally:
+        af.ssh_open, af.ssh_exec = saved
+    return sent, run
+
+
+check("back to Arista is the boot command alone, never a slot 0 restore", M.get("revert") == "bootcmd")
+sent, run = revert()
+payload = sent[0] if sent else ""
+check("it puts back Arista's own boot command and picks the slot the install kept",
+      "bootcmd run ubootscript\n" in payload and "\npri 1\n" in payload and "\nsr 0\n" in payload,
+      payload)
+# The same bootargs as arista_boot in arista-c330-install (openwrt-arista).
+check("OpenWrt's bootargs are replaced by the ones the install's fallback uses",
+      "\nbootargs console=ttyMSM0,115200n8 cnss2.bdf_integrated=0x32 cnss2.bdf_pci0=0xa9 "
+      "cnss2.bdf_pci1=0xaa\n" in payload and "mmcblk0p1" not in payload, payload)
+check("the install's two variables are removed",
+      "\nowrt_boot\n" in payload and "\narista_boot\n" in payload, payload)
+check("it is one environment write, counted, and no flash write",
+      len(sent) == 1 and run.env_writes == ["boot command back to Arista's"] and not run.flash_writes,
+      (len(sent), run.env_writes, run.flash_writes))
 
 print("")
 print("%d failed" % len(FAILED) if FAILED else "all C-330 checks pass")

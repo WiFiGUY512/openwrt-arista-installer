@@ -1018,8 +1018,28 @@ MODELS = {
         "pri_note": "Arista's copy in slot 1 is kept as the fallback; the install replaces slot 0.",
         # Its boot loader is the older 2023 U-Boot (no "Booting restricted" gate)
         # and starts an unsigned RAM image, so OpenWrt is not locked out here the
-        # way a gated Arista-22 loader locks out a C-360.  Install proven on a
-        # unit 2026-12-12.
+        # way a gated Arista-22 loader locks out a C-360.  The install script has
+        # run on a unit (2026-12-12), started by hand; this tool has not.
+        "unproven": "this tool has not installed a C-330 yet.  Its install script has run on one "
+                    "unit, started by hand; starting Arista again from the second slot has not "
+                    "been seen on one.",
+        # Back to Arista: its kept copy in slot 1, by the boot command alone.
+        # Restoring slot 0 from a backup would be wrong here: it does not write
+        # NOR 0:HLOS, so with pri=0 Arista's boot would load OpenWrt's kernel.
+        # PROVISIONAL: these bootargs are the ones arista-c330-install puts in
+        # arista_boot, and must stay the same as those.  They name no root=
+        # (the W-318's do), and Arista's boot script may only add one when pri
+        # changes.  Settle both from a unit's stock fw_printenv.
+        "revert": "bootcmd",
+        "revert_names": ("owrt_boot", "arista_boot"),
+        "revert_env": (("bootargs", "console=ttyMSM0,115200n8 cnss2.bdf_integrated=0x32 "
+                                    "cnss2.bdf_pci0=0xa9 cnss2.bdf_pci1=0xaa"),
+                       ("pri", "1"), ("sr", "0")),
+        "revert_note": ("Arista's firmware starts again from its second slot, where the install",
+                        "left it.  OpenWrt stays in the first slot, no longer started.",
+                        "That copy keeps its own settings and may not take the login the other",
+                        "one did; the AP's reset button brings back config / config.",
+                        "This has not been run on a C-330 yet: have a console cable at hand."),
     },
     "c260": {
         "name": "C-260",
