@@ -970,6 +970,76 @@ MODELS = {
         # so it gets a bigger staging tmpfs than the C-260.
         "stage_mb": 1024,
     },
+    "c330": {
+        "name": "C-330",
+        # IPQ6018 (the W-318's SoC), eMMC + 32 MiB SPI NOR -- NOT the C-360's
+        # ipq807x.  First unit seen 2026-12-11 (U-Boot banner "C330 QSDK
+        # IPQ6018.ILQ.11.4", board id 0x8030004, Arista-OUI MAC e4:d1:24).
+        "target": "qualcommax/ipq60xx",
+        "device": "arista_c-330",
+        "fit_cfg": "config@cp01-c5",       # the id Arista's own kernel FIT carries on it
+        "fdt_high": None,
+        "storage": "emmc",
+        "emmc_disk": "mmcblk0",
+        # eMMC GPT read from the unit (mmc part): the same shape as the W-318 --
+        # two 128 MiB systems and two 256 MiB data partitions.
+        "emmc_parts": (("rootfs", 1, 34, 262144),
+                       ("rootfs_1", 2, None, 262144),
+                       ("rootfs_data", 3, None, 524288),
+                       ("rootfs_data_1", 4, None, 524288)),
+        "slot0_parts": ("rootfs", "rootfs_data"),
+        "slot1_parts": ("rootfs_1", "rootfs_data_1"),
+        "overlay_part": "rootfs_data",
+        # Kernel in NOR 0:HLOS / 0:HLOS_1, as on the W-318: no factory.ubi, so
+        # the release image is the sysupgrade one and the RAM installer's
+        # arista-c330-install writes it itself.
+        "image": "sysupgrade",
+        "appsblenv": ("0:APPSBLENV", "0:appsblenv"),
+        "need_nor": ("0:HLOS_1", "0:hlos_1"),
+        # The C-330's stock env has only ubootscript (no ubootscriptv2); its
+        # stock boot command is a bare 'run ubootscript'.
+        "need_env": ("bootcmd", "ubootscript", "pri"),
+        "stock_bootcmd": "run ubootscript",
+        "nor_total": 32 * 1024 * 1024,
+        # The network fetch uses the helper-var form (as the W-318), so no line
+        # pasted into Arista's short-lived shell is long; a few attempts for the
+        # link to come up.
+        "net_helper": True,
+        "net_tries": 4,
+        # Installed by the image's own script, like the W-318: it checks the unit
+        # (layout, calibration, that slot 1 holds an Arista system with the board
+        # data OpenWrt's first boot copies from it) and writes one fw_setenv, the
+        # eMMC "rootfs" and NOR 0:HLOS.  Slot 1 (Arista) is kept, and the
+        # installed boot command (run owrt_boot; run arista_boot) falls back to
+        # it on its own, so a stopped install still boots Arista.
+        "installer": "arista-c330-install",
+        "install_by": "script",
+        "pri_note": "Arista's copy in slot 1 is kept as the fallback; the install replaces slot 0.",
+        # Its boot loader is the older 2023 U-Boot (no "Booting restricted" gate)
+        # and starts an unsigned RAM image, so OpenWrt is not locked out here the
+        # way a gated Arista-22 loader locks out a C-360.  The install script has
+        # run on a unit (2026-12-12), started by hand; this tool has not.
+        "unproven": "this tool has not installed a C-330 yet.  Its install script has run on one "
+                    "unit, started by hand; starting Arista again from the second slot has not "
+                    "been seen on one.",
+        # Back to Arista: its kept copy in slot 1, by the boot command alone.
+        # Restoring slot 0 from a backup would be wrong here: it does not write
+        # NOR 0:HLOS, so with pri=0 Arista's boot would load OpenWrt's kernel.
+        # PROVISIONAL: these bootargs are the ones arista-c330-install puts in
+        # arista_boot, and must stay the same as those.  They name no root=
+        # (the W-318's do), and Arista's boot script may only add one when pri
+        # changes.  Settle both from a unit's stock fw_printenv.
+        "revert": "bootcmd",
+        "revert_names": ("owrt_boot", "arista_boot"),
+        "revert_env": (("bootargs", "console=ttyMSM0,115200n8 cnss2.bdf_integrated=0x32 "
+                                    "cnss2.bdf_pci0=0xa9 cnss2.bdf_pci1=0xaa"),
+                       ("pri", "1"), ("sr", "0")),
+        "revert_note": ("Arista's firmware starts again from its second slot, where the install",
+                        "left it.  OpenWrt stays in the first slot, no longer started.",
+                        "That copy keeps its own settings and may not take the login the other",
+                        "one did; the AP's reset button brings back config / config.",
+                        "This has not been run on a C-330 yet: have a console cable at hand."),
+    },
     "c260": {
         "name": "C-260",
         "target": "qualcommax/ipq807x",
@@ -5534,7 +5604,7 @@ UBOOT_PROMPT_LINE = re.compile(r"(?m)^\s*(\(IPQ[^)\r\n]*\) ?#|IPQ[0-9A-Za-z]*#|=
 # unit only.
 MACHIDS = {0x1260: ("c130",), 0x8030002: ("c200", "w318"), 0x801000a: ("c230",),
            0x8010000: ("c260", "c250"), 0x8010008: ("c360",), 0x8010001: ("w118", "o105"),
-           0x8050c01: ("c460",), 0x8060001: ("o435",)}
+           0x8050c01: ("c460",), 0x8060001: ("o435",), 0x8030004: ("c330",)}
 OUI_MODEL = {"88:b1:e1": "w118", "30:b6:2d": "o105"}
 # Both have run on a unit through its console (a C-360, 2026-12-02): saving the
 # firmware in the morning, and in the evening a full install (backup, then build

@@ -93,6 +93,7 @@ and a view of every client, see [Aeolus](https://github.com/WiFiGUY512/aeolus)
 | C-460 | installed and put back on a unit (Arista 18.2.0) |
 | O-435 | **testing build, not yet installed on a unit.** The C-460's storage and install on an IPQ5332; test images ran in memory on a unit (Arista 19.0.0). Arista 22 must be downgraded to 20 or older first. Read [its page](https://github.com/WiFiGUY512/openwrt-arista/blob/main/o435/README.md#installing) before you install, above all if the AP ever ran Arista 22 |
 | W-118 | installed on a unit twice and switched back to Arista once (Arista 8.7.1); OpenWrt goes into flash Arista does not use, so Arista's firmware is never replaced |
+| C-330 | **in testing, no build published yet.** Its install script has run on one unit, started by hand; this tool has not installed one, and neither the fallback to Arista's second slot nor switching back has been seen on one |
 | W-318 | installed on a unit twice and switched back to Arista once (Arista 18.0.0); Arista's copy in the second slot is kept |
 | C-200 | installed on a unit twice and switched back to Arista once (Arista 11.0.0); Arista's copy in the second slot is kept |
 | C-130 | installed on a unit (Arista 13.0.2); Arista's copy in the second slot is kept and was seen to start; switching back with the tool has not been run on one yet |
