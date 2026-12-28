@@ -244,6 +244,7 @@ check("board id 8010008 is the C-360", model_of(C360_ENV) == "c360")
 check("8030002 with an eMMC boot is the W-318", model_of(W318_ENV) == "w318")
 check("8030002 without one is the C-200", model_of(C200_ENV) == "c200")
 check("8010001 with the 88:b1:e1 block is the W-118", model_of(W118_ENV) == "w118")
+check("8030004 is the C-330", model_of("bootcmd=run ubootscript\nmachid=8030004\npri=1\n") == "c330")
 check("8010001 with the 30:b6:2d block is the O-105", model_of(O105_ENV) == "o105")
 with patched(die=raising_die):
     try:
